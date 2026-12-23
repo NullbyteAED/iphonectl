@@ -1,6 +1,6 @@
 """The browser dashboard of iphonectl. Called by iphonectl-main.ps1.
 
-It listens on this PC only (127.0.0.1) and needs the key in the link that it prints. Every phone is
+It listens on this PC only (127.0.0.1) unless told otherwise, and needs the key in the link that it prints. Every phone is
 checked once a minute. Screenshots are kept in memory only: a new one replaces the previous one, and
 none is written to disk.
 """
@@ -8,7 +8,9 @@ none is written to disk.
 import argparse
 import asyncio
 import csv
+import errno
 import hmac
+import ipaddress
 import logging
 import os
 import secrets
@@ -303,6 +305,41 @@ def load_key():
     return key
 
 
+def own_addresses():
+    """The IPv4 addresses of this PC on its networks."""
+    try:
+        found = {item[4][0] for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        found = set()
+    return sorted(a for a in found if not ipaddress.ip_address(a).is_loopback)
+
+
+def listen_address(text):
+    if text.lower() == "all":
+        return ipaddress.IPv4Address("0.0.0.0")
+    try:
+        return ipaddress.IPv4Address("127.0.0.1" if text.lower() == "localhost" else text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text} is not an IPv4 address. Use an address of this PC, or: all") from None
+
+
+def open_listener(address, port):
+    listener = socket.socket(socket.AF_INET)
+    if sys.platform == "win32":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind((str(address), port))
+    except OSError as e:
+        listener.close()
+        if e.errno == errno.EADDRNOTAVAIL or getattr(e, "winerror", None) == 10049:
+            raise RuntimeError(f"{address} is not an address of this PC. It has: {', '.join(own_addresses()) or 'none'}") from e
+        raise RuntimeError(f"port {port} is in use. Is the dashboard already running? "
+                           f"Otherwise choose another one: iphonectl dashboard {port + 1}") from e
+    return listener
+
+
 def follow_parent():
     """End when the PowerShell that started this process ends, even if it was killed."""
     parent = os.environ.get("IPHONECTL_PARENT", "")
@@ -334,6 +371,7 @@ def main():
     global KEY
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8377)
+    parser.add_argument("--listen", type=listen_address, default="127.0.0.1")
     parser.add_argument("--no-browser", action="store_true")
     options = parser.parse_args()
 
@@ -342,22 +380,29 @@ def main():
         warnings.simplefilter("ignore", category=DeprecationWarning)
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-    listener = socket.socket()
-    if sys.platform == "win32":
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-    else:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        listener.bind(("127.0.0.1", options.port))
-    except OSError:
-        print(f"error: port {options.port} is in use. Is the dashboard already running? "
-              f"Otherwise choose another one: iphonectl dashboard {options.port + 1}", file=sys.stderr)
+        listener = open_listener(options.listen, options.port)
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 1
 
+    device.Shared.keep = True
     follow_parent()
     KEY = load_key()
-    link = f"http://127.0.0.1:{options.port}/?key={KEY}"
-    print(f"Dashboard: {link}\nThe link gives control of your phones, so keep it private.\nPress Ctrl+C to stop.", flush=True)
+
+    def link_to(host):
+        return f"http://{host}:{options.port}/?key={KEY}"
+
+    everywhere = options.listen.is_unspecified
+    link = link_to("127.0.0.1" if everywhere else options.listen)
+    print(f"Dashboard: {link}")
+    if everywhere:
+        for address in own_addresses():
+            print(f"From other devices: {link_to(address)}")
+    if not options.listen.is_loopback:
+        print("Other devices on the network can reach this page. The connection is not encrypted, so use it only on a\n"
+              "network that you trust. If they cannot connect, allow Python in Windows Firewall for private networks.")
+    print("The link gives control of your phones, so keep it private.\nPress Ctrl+C to stop.", flush=True)
     server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, timeout_graceful_shutdown=3))
 
     async def serve():

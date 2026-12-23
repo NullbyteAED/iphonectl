@@ -83,6 +83,7 @@ if __name__ == "__main__":
     if sys.platform == "win32":  # the same event loop that pymobiledevice3 itself uses on Windows
         warnings.simplefilter("ignore", category=DeprecationWarning)
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    device.Shared.keep = True
     try:
         asyncio.run(main(answers))
     except BaseException:

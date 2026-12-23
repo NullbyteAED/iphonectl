@@ -15,7 +15,7 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl watch <name>             print app changes as they happen (Ctrl+C stops)
   iphonectl battery [name]           charge level and charging state (no name = all phones)
   iphonectl network <name>           Wi-Fi or Ethernet, and the Wi-Fi name if iOS reveals it
-  iphonectl dashboard [port]         watch and control the phones in a browser
+  iphonectl dashboard [port]         watch and control the phones in a browser (port 8377 if you give none)
   iphonectl shot  <name> [file.png]  save a screenshot of the phone
   iphonectl tap   <name> <x> <y>     tap: 50 50 is the middle, 0 0 the top left, 100 100 the bottom right
   iphonectl swipe <name> <x> <y> <x2> <y2>   swipe between two points, in the same percentages
@@ -31,6 +31,13 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl update [check]           install the latest version from GitHub (check = only look)
   iphonectl list                     show saved phones
 
+Options:
+  -Listen <ip>    dashboard: let other devices open it too, at this address of the PC. "all" means every address
+  -NoBrowser      dashboard: only print the link, do not open the browser
+  -ShowDetails    status, front, watch, network: extra output to diagnose problems
+                  (iOS 17 and later: also check, open, close, shot, mount)
+  -Yes            update: install without asking
+
 It never erases, restores, updates, or changes the passcode of a phone.
 #>
 param(
@@ -39,6 +46,7 @@ param(
     [Parameter(Position = 2)][string]$Value,
     [Parameter(Position = 3, ValueFromRemainingArguments = $true)][string[]]$More,   # tap and swipe
     [switch]$Yes,          # update: do not ask
+    [string]$Listen,       # dashboard: address of this PC to listen on, or all. Without it, only this PC can connect
     [switch]$NoBrowser,    # dashboard: only print the link
     [switch]$ShowDetails   # extra output for status, front, watch and network, to diagnose problems
 )
@@ -65,6 +73,9 @@ function Fail([string]$Message) {
 
 function Show-Usage {
     Get-Content $PSCommandPath | Where-Object { $_ -match '^  iphonectl ' } | ForEach-Object { $_.Trim() }
+    ''
+    'Options:'
+    Get-Content $PSCommandPath | Where-Object { $_ -cmatch '^  (-[A-Z]| {12,}\()' }
     exit 1
 }
 
@@ -212,6 +223,7 @@ The phone is saved, but Developer Mode is off. On the phone:"
             if ($Name -notmatch '^\d{2,5}$') { Fail 'the port must be a number, such as 8377' }
             $options += @('--port', $Name)
         }
+        if ($Listen) { $options += '--listen', $Listen }
         if ($NoBrowser) { $options += '--no-browser' }
         $env:IPHONECTL_PARENT = $PID   # the dashboard ends when this PowerShell does
         Invoke-Helper $options 'dashboard.py'

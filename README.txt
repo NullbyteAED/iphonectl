@@ -44,7 +44,17 @@ also open and close apps, after asking you to confirm. Each phone is checked
 once a minute while the command is running. Ctrl+C stops it.
 It can also add phones (plugged into this PC by USB) and remove them.
 Only this PC can open the page, and only with the link the command prints.
+To open it from other devices, listen on a network address of this PC:
+  iphonectl dashboard -Listen 192.168.1.10
+  iphonectl dashboard 9000 -Listen all      every network, on port 9000
+The link is still needed, but the connection is not encrypted: anyone who can
+watch that network can read the key. Use a trusted network or a VPN, and never
+forward the port to the internet. To get a new key, stop the dashboard and
+delete %USERPROFILE%\.iphonectl\dashboard-key.txt.
 Screenshots stay in memory: a new one replaces the old one.
+While it runs, avoid other iphonectl commands for the same phone. When one of
+them ends, iOS also cuts off the dashboard, which then needs some seconds to
+recover. "list" and "battery" are fine.
 Phones with iOS 17 or later each get a helper process. The helpers end when
 the dashboard ends, even if it is killed.
 

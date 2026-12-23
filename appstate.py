@@ -282,6 +282,10 @@ if __name__ == "__main__":
         sys.exit(0)
     except Exception as e:
         print(f"error: {str(e) or type(e).__name__}", file=sys.stderr)
+        if isinstance(e, device.DROPPED):
+            print("The phone hung up. Only one program per PC can use a phone at a time, so stop the dashboard and any other "
+                  "iphonectl command, wait 15 seconds, and try again. If it still happens, restart the phone, unlock it, "
+                  "and run: iphonectl mount <name>", file=sys.stderr)
         if isinstance(e, (InvalidServiceError, StartServiceError)):
             print("The developer image may not be mounted. Unlock the phone and run: iphonectl mount <name>", file=sys.stderr)
         sys.exit(1)
