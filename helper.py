@@ -38,6 +38,9 @@ async def handle(request):
             answer["screen"] = base64.b64encode(phone.screen).decode() if new else None
         elif request["do"] == "mount":
             await device.contained(phone.mount())
+        elif request["do"] == "touch":
+            await device.contained(phone.touch(request["action"]))
+            answer["screen"], answer["screen_at"] = base64.b64encode(phone.screen).decode(), phone.screen_at
         elif request["do"] in ("open", "close"):
             await device.contained(getattr(phone, request["do"])(request["bundle"]))
         else:

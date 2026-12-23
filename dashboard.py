@@ -28,6 +28,7 @@ from pydantic import BaseModel
 
 import device
 import remove as removal
+import touch
 from adding import Adding
 from device import explain
 from phone import CHECK_EVERY, make_phone
@@ -85,6 +86,8 @@ async def lifespan(_app):
     for task in checks.values():
         task.cancel()
     for phone in phones.values():
+        if phone.wda:
+            await phone.wda.stop()
         phone.stop()
     if adding_task:
         adding_task.cancel()
@@ -189,6 +192,32 @@ async def close_app(udid: str, choice: AppChoice):
 async def mount_image(udid: str):
     phone = find(udid)
     return await act(phone, phone.mount(), 600)  # the first time, the image is downloaded
+
+
+class Touch(BaseModel):
+    kind: str
+    x: float | None = None
+    y: float | None = None
+    x2: float | None = None
+    y2: float | None = None
+    text: str | None = None
+
+
+@app.post("/api/phones/{udid}/touch")
+async def touch_phone(udid: str, action: Touch):
+    phone = find(udid)
+    wanted = action.model_dump(exclude_none=True)
+    try:
+        touch.check(wanted)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        await asyncio.wait_for(phone.touch(wanted), 240)  # the first time, WebDriverAgent has to start
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "The phone took too long to answer. Check its screen before trying again.")
+    except Exception as e:
+        raise HTTPException(502, explain(e))
+    return {"screenAt": phone.screen_at}
 
 
 class NewPhone(BaseModel):

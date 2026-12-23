@@ -18,6 +18,7 @@ from pathlib import Path
 import appstate
 import device
 import network
+import touch
 from device import explain
 from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
 from pymobiledevice3.services.diagnostics import DiagnosticsService
@@ -46,9 +47,14 @@ class Phone:
         self.problems = {}  # what could not be read, and why
         self.needs_mount = False
         self.checking = False
+        self.wda = None  # WebDriverAgent, once something was tapped on an older phone
 
     def stop(self):
-        pass  # nothing is left running between checks
+        """Lets go of what is left running between checks."""
+        if self.wda and self.wda.task:
+            self.wda.task.cancel()
+            self.wda.file.unlink(missing_ok=True)
+        self.wda = None
 
     def update(self, row):
         self.name, self.ip, self.ios = row["Name"], row["Ip"], row["Ios"]
@@ -67,6 +73,8 @@ class Phone:
 
     async def check(self):
         async with self.lock, self.slots:
+            if self.wda and self.wda.task and time.monotonic() - self.wda.used > touch.IDLE:
+                await self.wda.stop()
             self.checking = True
             self.problems = {}
             try:
@@ -168,6 +176,20 @@ class Phone:
             if not await appstate.close_app(lockdown, bundle, self.info or None):
                 raise ValueError(f"{self.title(bundle)} is not running")
 
+    async def touch(self, action):
+        """Tap, swipe or type, and then look at the screen again."""
+        async with self.lock:
+            if not device.needs_tunnel(self.ios):
+                if self.wda is None or self.wda.ip != self.ip:
+                    self.wda = touch.Wda(self.ip, self.udid)
+                await self.wda.do(action)
+            async with self.connect() as lockdown, device.developer(lockdown) as services:
+                if device.needs_tunnel(self.ios):
+                    await touch.do_new(services, action)
+                await asyncio.sleep(0.7)  # let the phone draw the result
+                async with DvtProvider(services) as dvt:
+                    await self._read_screen(services, dvt)
+
     async def mount(self):
         async with self.lock, self.connect() as lockdown:
             await device.mount(lockdown)
@@ -231,13 +253,13 @@ class HelperPhone(Phone):
                     waiting.set_exception(RuntimeError("the helper process stopped. It restarts at the next check"))
             self.answers.clear()
 
-    async def _ask(self, what, bundle=None):
+    async def _ask(self, what, bundle=None, action=None):
         if self.process is None or self.process.poll() is not None:
             self._start()
         self.last_id += 1
         waiting = self.answers[self.last_id] = asyncio.get_running_loop().create_future()
         row = {"Name": self.name, "Ip": self.ip, "Ios": self.ios, "Udid": self.udid}
-        request = {"id": self.last_id, "do": what, "bundle": bundle, "row": row}
+        request = {"id": self.last_id, "do": what, "bundle": bundle, "action": action, "row": row}
         try:
             self.process.stdin.write(json.dumps(request).encode() + b"\n")
             self.process.stdin.flush()
@@ -271,6 +293,11 @@ class HelperPhone(Phone):
     async def close(self, bundle):
         async with self.lock:
             await self._ask("close", bundle)
+
+    async def touch(self, action):
+        async with self.lock:
+            answer = await self._ask("touch", action=action)
+            self.screen, self.screen_at = base64.b64decode(answer["screen"]), answer["screen_at"]
 
     async def mount(self):
         async with self.lock:

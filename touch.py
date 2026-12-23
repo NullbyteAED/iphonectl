@@ -1,0 +1,330 @@
+"""Taps, swipes and types on a phone.
+
+iOS 27 and later have a service for remote input in the developer image. Older versions need WebDriverAgent:
+a test runner that iOS allows to touch other apps. "iphonectl install-wda" signs and installs it. It is
+started here through the paired connection, and then takes requests over HTTP on port 8100 of the phone. Our build of it
+answers only requests with a key that is new every time it starts.
+
+Positions are percentages of the screen, counted from the top left, so they fit every model.
+"""
+
+import asyncio
+import http.client
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+import warnings
+from pathlib import Path
+
+import appstate
+import device
+from device import explain
+from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
+from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+from pymobiledevice3.services.dvt.testmanaged.xcuitest import TestConfig, XCUITestService
+from pymobiledevice3.services.installation_proxy import InstallationProxyService
+
+PORT = 8100
+IDLE = 900  # seconds after which the dashboard stops an unused WebDriverAgent
+FIRST_WITH_INPUT = 27
+RUNNER = "WebDriverAgentRunner-Runner"
+
+
+class NotRunning(Exception):
+    pass
+
+
+class SessionGone(RuntimeError):
+    pass
+
+
+def major(version):
+    return int(str(version).split(".")[0])
+
+
+def check(action):
+    """Raises ValueError unless this is a complete action."""
+    kind = action.get("kind")
+    if kind == "type":
+        if not isinstance(action.get("text"), str) or not 0 < len(action["text"]) <= 2000:
+            raise ValueError("the text must have 1 to 2000 characters")
+        return
+    if kind not in ("tap", "swipe"):
+        raise ValueError("unknown action")
+    for name in ("x", "y") if kind == "tap" else ("x", "y", "x2", "y2"):
+        if not isinstance(action.get(name), (int, float)) or not 0 <= action[name] <= 100:
+            raise ValueError("positions are percentages of the screen, from 0 to 100")
+
+
+class Wda:
+    """WebDriverAgent on one phone. The key is saved while it runs, so that "iphonectl tap" can use the one
+    that the dashboard started, which is much faster than starting its own."""
+
+    def __init__(self, ip, udid):
+        self.ip, self.udid = ip, udid
+        self.task = self.key = self.session = None
+        self.used = 0.0
+        self.file = Path.home() / ".iphonectl" / f"wda-{udid}.json"
+
+    def _request(self, method, path, body, limit):
+        connection = http.client.HTTPConnection(self.ip, PORT, timeout=limit)
+        try:
+            data = json.dumps(body).encode() if body is not None else None
+            connection.request(method, path, data, {"X-Iphonectl-Key": self.key, "Content-Type": "application/json"})
+            answer = connection.getresponse()
+            return answer.status, answer.read()
+        except (OSError, http.client.HTTPException) as e:
+            raise NotRunning(f"WebDriverAgent does not answer at {self.ip}:{PORT} ({explain(e)})") from e
+        finally:
+            connection.close()
+
+    async def ask(self, method, path, body=None, limit=30):
+        status, data = await asyncio.to_thread(self._request, method, path, body, limit)
+        try:
+            answer = json.loads(data)
+        except ValueError:
+            raise NotRunning("something else answers on the port of WebDriverAgent") from None
+        value = answer.get("value")
+        if status >= 400:
+            if isinstance(value, dict) and value.get("error") == "invalid session id":
+                raise SessionGone("the session with WebDriverAgent ended")
+            raise RuntimeError(str(value.get("message") if isinstance(value, dict) else value).splitlines()[0])
+        return answer
+
+    async def _run(self):
+        """Keeps the test session open. WebDriverAgent runs for as long as this does."""
+        async with device.session(self.ip, self.udid) as lockdown, device.developer(lockdown) as services:
+            apps = await appstate.installed_apps(lockdown)
+            bundle = next((b for b, info in apps.items() if info.get("CFBundleExecutable") == RUNNER), None)
+            if bundle is None:
+                raise RuntimeError("WebDriverAgent is not installed on this phone. Run: iphonectl install-wda <name>")
+            config = await TestConfig.create_for(services, bundle)
+            config.runner_app_env = {"USE_PORT": str(PORT), "IPHONECTL_KEY": self.key}
+            await XCUITestService(services).run(config)
+
+    async def _on_screen(self):
+        async with device.session(self.ip, self.udid) as lockdown, device.developer(lockdown) as services:
+            info = await appstate.installed_apps(lockdown)
+            async with DvtProvider(services) as dvt:
+                apps, marked = await appstate.running_apps(services, dvt, info)
+                return [apps[pid] for pid in await appstate.front_apps(dvt, apps, marked, info) if apps[pid] in info]
+
+    async def _reopen(self, bundle):
+        async with device.session(self.ip, self.udid) as lockdown:
+            await appstate.open_app(lockdown, bundle)
+
+    async def find(self):
+        """True if one is already running and we have its key."""
+        if self.key is None:
+            try:
+                self.key = json.loads(self.file.read_text())["key"]
+            except (OSError, ValueError, KeyError):
+                return False
+        try:
+            await self.ask("GET", "/status", limit=4)
+            return True
+        except (NotRunning, RuntimeError):
+            self.key = self.session = None
+            return False
+
+    async def start(self):
+        await self.stop()
+        try:
+            front = await device.contained(self._on_screen(), 45)
+        except (InvalidServiceError, StartServiceError):
+            raise
+        except Exception:
+            front = []  # then the home screen is what stays
+        self.key = secrets.token_urlsafe(32)
+        self.task = asyncio.create_task(device.contained(self._run()))
+        end = time.monotonic() + 75
+        while True:
+            await asyncio.sleep(0.5)
+            if self.task.done():
+                error = None if self.task.cancelled() else self.task.exception()
+                self.task = None
+                if isinstance(error, (InvalidServiceError, StartServiceError)):
+                    raise error
+                raise RuntimeError(f"WebDriverAgent did not start: {explain(error) if error else 'it ended at once'}")
+            try:
+                await self.ask("GET", "/status", limit=4)
+                break
+            except (NotRunning, RuntimeError):
+                if time.monotonic() > end:
+                    await self.stop()
+                    raise RuntimeError(
+                        "WebDriverAgent did not answer within 75 seconds. Look at the phone: it must be unlocked, Settings > "
+                        "Developer > Enable UI Automation must be on, and it may be asking for the passcode or for trust"
+                    ) from None
+        self.file.parent.mkdir(exist_ok=True)
+        self.file.write_text(json.dumps({"key": self.key}))
+        if front:  # starting the runner put it in front of the app that was open
+            await device.contained(self._reopen(front[0]), 45)
+            await asyncio.sleep(1)
+
+    async def _open_session(self):
+        answer = await self.ask("POST", "/session", {"capabilities": {"alwaysMatch": {}}}, 60)
+        self.session = answer.get("sessionId") or answer["value"]["sessionId"]
+        # Do not wait for the app to become quiet, which can take a minute in apps that keep moving.
+        settings = {"waitForIdleTimeout": 0, "animationCoolOffTimeout": 0}
+        await self.ask("POST", f"/session/{self.session}/appium/settings", {"settings": settings})
+
+    async def do(self, action):
+        if not await self.find():
+            await self.start()
+        try:
+            await self._do(action)
+        except SessionGone:  # another iphonectl used the same WebDriverAgent, which knows only one session
+            self.session = None
+            await self._do(action)
+
+    async def _do(self, action):
+        self.used = time.monotonic()
+        if self.session is None:
+            await self._open_session()
+        if action["kind"] == "type":
+            await self.ask("POST", f"/session/{self.session}/wda/keys", {"value": list(action["text"])}, 120)
+            return
+        size = (await self.ask("GET", f"/session/{self.session}/window/size"))["value"]
+
+        def point(x, y):  # the last point is still on the screen
+            return (min(size["width"] * action[x] / 100, size["width"] - 1), min(size["height"] * action[y] / 100, size["height"] - 1))
+
+        x, y = point("x", "y")
+        if action["kind"] == "tap":
+            await self.ask("POST", f"/session/{self.session}/wda/tap", {"x": x, "y": y})
+        else:
+            x2, y2 = point("x2", "y2")
+            body = {"fromX": x, "fromY": y, "toX": x2, "toY": y2, "duration": 0.05}
+            await self.ask("POST", f"/session/{self.session}/wda/dragfromtoforduration", body)
+
+    async def stop(self):
+        """Stops only a WebDriverAgent that was started here."""
+        task, self.task = self.task, None
+        if task is None:
+            return
+        try:
+            await self.ask("GET", "/wda/shutdown", limit=4)
+        except (NotRunning, RuntimeError):
+            pass  # it answers this one in plain text
+        await asyncio.wait({task}, timeout=5)
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task}, timeout=5)
+        if task.done() and not task.cancelled():
+            task.exception()  # it was asked to stop, so how it ended does not matter
+        self.key = self.session = None
+        self.file.unlink(missing_ok=True)
+
+
+async def type_new(services, text):
+    from pymobiledevice3.remote.core_device import hid_service as hid
+
+    keys = hid.ASCII_TO_HID
+    unknown = sorted({c for c in text if c not in keys})
+    if unknown:
+        raise ValueError(f"on this iOS version only plain English characters can be typed, not {' '.join(unknown)}")
+    async with hid.touch_session(services) as service:
+        keyboard = await service.create_keyboard_service()
+        for c in text:
+            usage, shift = keys[c]
+            held = (hid.KEY_LEFT_SHIFT,) if shift else ()
+            if shift:
+                await service.send_keyboard(keyboard, held)
+                await asyncio.sleep(0.04)
+            await service.send_keyboard(keyboard, (*held, usage))
+            await asyncio.sleep(0.04)
+            await service.send_keyboard(keyboard, ())
+            await asyncio.sleep(0.02)
+
+
+async def do_new(services, action):
+    """For iOS 27 and later, through the tunnel."""
+    if major(services.product_version) < FIRST_WITH_INPUT:
+        raise RuntimeError("iphonectl can tap on iOS 15, 16, and 27 or later, but not on the versions between")
+    if action["kind"] == "type":
+        await type_new(services, action["text"])
+        return
+    from pymobiledevice3.remote.core_device.hid_service import IndigoHIDService
+
+    async with IndigoHIDService(services) as service:
+        if action["kind"] == "tap":
+            await service.tap(action["x"] / 100, action["y"] / 100)
+        else:
+            await service.drag(*(action[n] / 100 for n in ("x", "y", "x2", "y2")))
+
+
+async def install(ip, udid, name):
+    import signing
+
+    async with device.session(ip, udid) as lockdown:
+        version = lockdown.product_version
+    if major(version) >= FIRST_WITH_INPUT:
+        print(f"{name} does not need WebDriverAgent: iOS {version} can already be tapped.")
+        return
+    if device.needs_tunnel(version):
+        raise RuntimeError("iphonectl can tap on iOS 15, 16, and 27 or later, but not on the versions between")
+    key, certificates, profile = signing.load()
+    if udid.upper() not in [d.upper() for d in profile["ProvisionedDevices"]]:
+        raise signing.SigningError(
+            f"{name} is not in your provisioning profile. Register its UDID with Apple ({udid}), add it to the profile, "
+            "download the profile again, and run: iphonectl signing <file.mobileprovision>")
+    print("Signing WebDriverAgent...", flush=True)
+    app, bundle, oldest = signing.sign_ipa(signing.APP.read_bytes(), key, certificates, signing.PROFILE.read_bytes())
+    if major(version) < major(oldest):
+        raise RuntimeError(f"{name} has iOS {version}, and WebDriverAgent needs iOS {oldest} or later")
+    print(f"Installing it on {name}...", flush=True)
+    async with device.session(ip, udid) as lockdown:
+        async with InstallationProxyService(lockdown=lockdown) as proxy:
+            await proxy.install_from_bytes(app)
+    print(f"installed {bundle} on {name}. No other app was changed.")
+    print("On the phone, once: Settings > Developer > turn on Enable UI Automation. Then try: "
+          f"iphonectl tap {name} 50 50")
+
+
+async def main(words):
+    command, ip, udid, *rest = words
+    if command == "install":
+        await install(ip, udid, rest[0])
+        return
+    if command == "type":
+        action = {"kind": "type", "text": os.environ.get("IPHONECTL_TEXT", "")}
+    else:
+        try:
+            action = {"kind": command, **dict(zip(("x", "y", "x2", "y2"), (float(n.rstrip("%")) for n in rest)))}
+        except ValueError:
+            raise ValueError("positions are numbers from 0 to 100: percentages of the screen") from None
+    check(action)
+    async with device.session(ip, udid) as lockdown:
+        new = device.needs_tunnel(lockdown.product_version)
+        if new:
+            async with device.developer(lockdown) as services:
+                await do_new(services, action)
+    if not new:
+        wda = Wda(ip, udid)
+        if not await wda.find():
+            print("Starting WebDriverAgent. This takes a while, and is not needed while the dashboard has it running.", flush=True)
+        try:
+            await wda.do(action)
+        finally:
+            await wda.stop()
+    print({"tap": "tapped", "swipe": "swiped", "type": "typed"}[command])
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.ERROR)
+    if sys.platform == "win32":  # the same event loop that pymobiledevice3 itself uses on Windows
+        warnings.simplefilter("ignore", category=DeprecationWarning)
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    try:
+        asyncio.run(device.contained(main(sys.argv[1:])))
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except Exception as e:
+        print(f"error: {str(e) or type(e).__name__}", file=sys.stderr)
+        if isinstance(e, (InvalidServiceError, StartServiceError)):
+            print("The developer image may not be mounted. Unlock the phone and run: iphonectl mount <name>", file=sys.stderr)
+        sys.exit(1)
