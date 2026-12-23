@@ -107,6 +107,7 @@ class Wda:
         self.ip, self.udid = ip, udid
         self.task = self.key = self.session = None
         self.used = 0.0
+        self.adopted = False  # running, but started by a dashboard that has ended since
         self.file = Path.home() / ".iphonectl" / f"wda-{udid}.json"
 
     def _request(self, method, path, body, limit):
@@ -152,9 +153,17 @@ class Wda:
                 apps, marked = await appstate.running_apps(services, dvt, info)
                 return [apps[pid] for pid in await appstate.front_apps(dvt, apps, marked, info) if apps[pid] in info]
 
-    async def _reopen(self, bundle):
-        async with device.session(self.ip, self.udid) as lockdown:
-            await appstate.open_app(lockdown, bundle)
+    async def _left_over(self):
+        """True if a WebDriverAgent runs whose key is not known here, so that it cannot be asked to stop."""
+        if self.key is None:
+            self.key = "none"
+        try:
+            await asyncio.to_thread(self._request, "GET", "/status", None, 4)
+            return True
+        except NotRunning:
+            return False
+        finally:
+            self.key = None
 
     async def find(self):
         """True if one is already running and we have its key."""
@@ -169,6 +178,19 @@ class Wda:
         except (NotRunning, RuntimeError):
             self.key = self.session = None
             return False
+
+    async def adopt(self):
+        """Takes over one that an earlier dashboard left running, so that it does not run forever."""
+        if self.task is None and await self.find():
+            self.adopted, self.used = True, time.monotonic()
+
+    @property
+    def running(self):
+        return self.adopted or (self.task is not None and not self.task.done())
+
+    async def active_app(self):
+        """The bundle ID of the app on screen."""
+        return (await self.ask("GET", "/wda/activeAppInfo", limit=15))["value"].get("bundleId")
 
     async def start(self):
         await self.stop()
@@ -188,6 +210,14 @@ class Wda:
                 self.task = None
                 if isinstance(error, (InvalidServiceError, StartServiceError)):
                     raise error
+                if isinstance(error, device.DROPPED):
+                    self.key = None
+                    if await self._left_over():
+                        raise RuntimeError("an old WebDriverAgent is still running on the phone and blocks a new one. Close "
+                                           "WebDriverAgentRunner in the phone's list of open apps, or restart the phone")
+                    raise RuntimeError("the phone's service for app control is not responding, and taps need it. Pictures "
+                                       "use another one. If this stays, restart the phone, unlock it, and mount the "
+                                       "developer image")
                 raise RuntimeError(f"WebDriverAgent did not start: {explain(error) if error else 'it ended at once'}")
             try:
                 await self.ask("GET", "/status", limit=4)
@@ -202,7 +232,12 @@ class Wda:
         self.file.parent.mkdir(exist_ok=True)
         self.file.write_text(json.dumps({"key": self.key}))
         if front:  # starting the runner put it in front of the app that was open
-            await device.contained(self._reopen(front[0]), 45)
+            # Not through app control, which iOS 16 and earlier can refuse while WebDriverAgent is running.
+            await self._open_session()
+            try:
+                await self.ask("POST", f"/session/{self.session}/wda/apps/activate", {"bundleId": front[0]}, 45)
+            except (NotRunning, RuntimeError):
+                pass  # the app then stays in the background, which is no reason to give up
             await asyncio.sleep(1)
 
     async def _open_session(self):
@@ -251,20 +286,22 @@ class Wda:
         await self.ask("POST", f"/session/{self.session}/actions", body, 60)
 
     async def stop(self):
-        """Stops only a WebDriverAgent that was started here."""
+        """Stops only a WebDriverAgent that was started or adopted here."""
         task, self.task = self.task, None
-        if task is None:
+        if task is None and not self.adopted:
             return
+        self.adopted = False
         try:
             await self.ask("GET", "/wda/shutdown", limit=4)
         except (NotRunning, RuntimeError):
             pass  # it answers this one in plain text
-        await asyncio.wait({task}, timeout=5)
-        if not task.done():
-            task.cancel()
+        if task is not None:
             await asyncio.wait({task}, timeout=5)
-        if task.done() and not task.cancelled():
-            task.exception()  # it was asked to stop, so how it ended does not matter
+            if not task.done():
+                task.cancel()
+                await asyncio.wait({task}, timeout=5)
+            if task.done() and not task.cancelled():
+                task.exception()  # it was asked to stop, so how it ended does not matter
         self.key = self.session = None
         self.file.unlink(missing_ok=True)
 

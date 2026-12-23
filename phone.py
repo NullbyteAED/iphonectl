@@ -83,7 +83,9 @@ class Phone:
             self.next_check = time.monotonic() + CHECK_EVERY / 6
             return
         async with self.lock, self.slots:
-            if self.wda and self.wda.task and time.monotonic() - self.wda.used > touch.IDLE:
+            if self.wda is None and not device.needs_tunnel(self.ios):
+                await self.webdriveragent().adopt()
+            if self.wda and self.wda.running and time.monotonic() - self.wda.used > touch.IDLE:
                 await self.wda.stop()
             self.checking = True
             self.problems = {}
@@ -124,9 +126,19 @@ class Phone:
                     return
                 # Older phones take screenshots through a separate service, so those can still work.
                 await self._part("screenshot", self._read_screen(services, None))
+                if self.wda and self.wda.running:
+                    # iOS 16 and earlier can refuse app control while WebDriverAgent holds it, but that knows the app too.
+                    await self._part("app on screen", self._ask_webdriveragent())
+                    return
+                device.renew(self.udid)  # in case it is this connection that went bad
                 self.problems["app on screen"] = (
-                    f"{explain(e)}, twice. Its service for app control is not responding. If this stays, restart the "
-                    "phone, unlock it, and mount the developer image")
+                    f"{explain(e)}, twice. Its service for app control is not responding. The next check tries again with "
+                    "a new connection. If this stays for minutes, restart the phone, unlock it, and mount the developer image")
+
+    async def _ask_webdriveragent(self):
+        bundle = await self.wda.active_app()
+        self.front = [bundle] if bundle and bundle not in appstate.NEVER_THE_APP else []
+        self.running = list(self.front)
 
     async def _part(self, what, work):
         """One failing reading must not hide the others."""
@@ -191,13 +203,23 @@ class Phone:
                 await self._read_installed(lockdown)
             if bundle not in self.info:
                 raise ValueError(f"{bundle} is not installed on this phone")
-            await appstate.open_app(lockdown, bundle)
+            await self._without_webdriveragent(lambda: appstate.open_app(lockdown, bundle))
 
     async def close(self, bundle):
         await self.end_live()
         async with self.lock, self.connect() as lockdown:
-            if not await appstate.close_app(lockdown, bundle, self.info or None):
+            if not await self._without_webdriveragent(lambda: appstate.close_app(lockdown, bundle, self.info or None)):
                 raise ValueError(f"{self.title(bundle)} is not running")
+
+    async def _without_webdriveragent(self, work):
+        """Does the work, and if the phone refuses because WebDriverAgent is running, stops that and tries again."""
+        try:
+            return await work()
+        except device.DROPPED:
+            if not (self.wda and self.wda.running):
+                raise
+            await self.wda.stop()
+            return await work()
 
     def webdriveragent(self):
         if self.wda is None or self.wda.ip != self.ip:
