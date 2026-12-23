@@ -121,7 +121,7 @@ async def page():
     nonce = secrets.token_urlsafe(16)
     html = (HERE / "dashboard.html").read_text(encoding="utf-8").replace("__NONCE__", nonce)
     policy = (
-        f"default-src 'none'; img-src 'self' data:; connect-src 'self'; style-src 'nonce-{nonce}'; "
+        f"default-src 'none'; img-src 'self' data: blob:; connect-src 'self'; style-src 'nonce-{nonce}'; "
         f"script-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     )
     return HTMLResponse(html, headers={"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
@@ -131,6 +131,10 @@ async def page():
 async def state():
     return {"now": time.time(), "every": CHECK_EVERY, "phones": [p.state() for p in phones.values()],
             "adding": adding and adding.state()}
+
+
+def kind(picture):
+    return "image/png" if picture.startswith(b"\x89PNG") else "image/jpeg"
 
 
 def find(udid):
@@ -144,7 +148,7 @@ async def screen(udid: str):
     data = find(udid).screen
     if data is None:
         raise HTTPException(404, "No screenshot yet.")
-    return Response(data, media_type="image/png")
+    return Response(data, media_type=kind(data))
 
 
 @app.post("/api/check")
@@ -201,6 +205,7 @@ class Touch(BaseModel):
     x2: float | None = None
     y2: float | None = None
     text: str | None = None
+    path: list[tuple[float, float, float]] | None = None
 
 
 @app.post("/api/phones/{udid}/touch")
@@ -217,7 +222,20 @@ async def touch_phone(udid: str, action: Touch):
         raise HTTPException(504, "The phone took too long to answer. Check its screen before trying again.")
     except Exception as e:
         raise HTTPException(502, explain(e))
-    return {"screenAt": phone.screen_at}
+    return {"ok": True}
+
+
+@app.get("/api/phones/{udid}/live")
+async def live_picture(udid: str, after: float = 0):
+    """The next picture. Asking for it keeps the connection to the phone open."""
+    phone = find(udid)
+    try:
+        picture, at = await asyncio.wait_for(phone.picture(after), 60)
+    except Exception as e:
+        raise HTTPException(502, explain(e))
+    if picture is None:
+        return Response(status_code=204)
+    return Response(picture, media_type=kind(picture), headers={"X-Screen-At": repr(at)})
 
 
 class NewPhone(BaseModel):

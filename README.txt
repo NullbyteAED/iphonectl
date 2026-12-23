@@ -51,11 +51,16 @@ the dashboard ends, even if it is killed.
 TAP, SWIPE AND TYPE
   iphonectl tap   phone1 50 80           tap in the middle, 80% of the way down
   iphonectl swipe phone1 50 80 50 20     swipe up
-  iphonectl swipe phone1 50 100 50 40    from the bottom edge: home (phones without
-                                         a Home button)
+  iphonectl home  phone1                 go to the home screen
+  iphonectl recent phone1                show the open apps
   iphonectl type  phone1 "some text"     into the field that is selected
 Positions are percentages of the screen from the top left, in portrait.
-In the dashboard, click a screenshot and choose Control phone.
+In the dashboard, click a screenshot and choose Control phone. The picture then
+keeps updating, and clicking, holding or dragging on it does the same on the
+phone, at the same speed, as soon as you let go. Start at the very edge for
+system gestures: up from the bottom for home, and hold before letting go for
+the open apps. There are buttons for those two. The one-minute checks of that
+phone pause until you stop.
 
 iOS 27 and later: nothing to install.
 iOS 15 and 16: needs WebDriverAgent, a free test app, signed with your own
