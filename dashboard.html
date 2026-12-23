@@ -118,6 +118,7 @@ dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
         <button class="open" type="button">Open app</button>
         <button class="close" type="button">Close app</button>
         <button class="check" type="button">Check now</button>
+        <button class="restart" type="button">Restart</button>
         <button class="remove" type="button">Remove</button>
       </div>
     </div>
@@ -196,6 +197,11 @@ function makeCard(id) {
     title: `Remove ${p.name}?`, typeName: p.name, yes: "Remove phone",
     text: "This ends its pairing with this PC. Nothing on the phone is erased. To use it again, you need to plug it in by USB and tap Trust.",
     work: async () => { set($("#notice"), (await call(url(id, "remove"), { name: $("#typed").value.trim() })).message); $("#notice").hidden = false; },
+  }); };
+  $(".restart", card).onclick = () => { const p = phoneOf(id); confirmFirst({
+    title: `Restart ${p.name}?`, typeName: p.name, yes: "Restart phone",
+    text: "Nothing on it is erased. If it has a passcode, it stays off Wi-Fi until somebody unlocks it in person, so do not do this while nobody can reach it.",
+    work: async () => { set($("#notice"), (await call(url(id, "restart"), { name: $("#typed").value.trim() })).message); $("#notice").hidden = false; },
   }); };
   $(".mount", card).onclick = () => confirmFirst({
     title: "Mount developer image?",
@@ -332,12 +338,13 @@ function drawPhone(p, card) {
   const age = [];
   if (p.checking) age.push("Checking now.");
   if (p.screenAt) age.push(`Screenshot from ${ago(p.screenAt)}.`);
+  if (!offline && p.front && p.frontAt && state.now - p.frontAt > 90) age.push(`App seen ${ago(p.frontAt)}.`);
   if (offline && p.reachedAt) age.push(`Last reached ${ago(p.reachedAt)}.`);
   set($(".age", card), age.join(" "));
 
   const problems = [];
   if (card.dataset.error) problems.push(card.dataset.error);
-  if (p.needsMount) problems.push("The developer image is not mounted. This happens after a restart. Unlock the phone, then mount it.");
+  if (p.needsMount) problems.push("The developer image is not mounted. This happens after a restart. The dashboard keeps trying to mount it, which needs the phone to be unlocked.");
   if (offline) problems.push(`${p.problems.connection}. Check that the phone is awake, on the network and still at ${p.ip}.`);
   else for (const [what, why] of Object.entries(p.problems)) problems.push(`Could not read the ${what}: ${why}`);
   set($(".problem", card), problems.join(" ")); $(".problem", card).hidden = !problems.length;
@@ -347,6 +354,7 @@ function drawPhone(p, card) {
   $(".open", card).disabled = !canControl || !(p.installed.user.length + p.installed.system.length);
   $(".close", card).disabled = !canControl || !p.running.length;
   $(".check", card).disabled = p.checking;
+  $(".restart", card).disabled = offline;
 }
 
 function draw() {

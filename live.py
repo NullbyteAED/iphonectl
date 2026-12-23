@@ -46,13 +46,9 @@ class Live:
         async with phone.lock, AsyncExitStack() as open_:
             lockdown = await open_.enter_async_context(phone.connect())
             self.services = await open_.enter_async_context(device.developer(lockdown))
-            try:
-                dvt = await open_.enter_async_context(device.instruments(self.services))
-            except (*device.DROPPED, asyncio.TimeoutError):
-                if device.needs_tunnel(phone.ios):
-                    raise
-                dvt = None  # older phones have a separate service for screenshots
+            dvt = None  # older phones have a separate service for screenshots, which gets stuck less easily
             if device.needs_tunnel(phone.ios):
+                dvt = await open_.enter_async_context(device.instruments(self.services))
                 self.hid = await open_.enter_async_context(touch.input_service(self.services))
             self.ready.set()
             while time.monotonic() - self.asked < IDLE:

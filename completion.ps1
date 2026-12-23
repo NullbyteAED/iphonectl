@@ -18,6 +18,7 @@ Register-ArgumentCompleter -Native -CommandName 'iphonectl', 'iphonectl.cmd' -Sc
         open    = 'Open an app'
         recent  = 'Show the open apps'
         remove  = 'Unpair and forget a phone (asks for its name)'
+        restart = 'Restart a phone (asks you to type its name)'
         setip   = 'Change the saved IP of a phone'
         shot    = 'Save a screenshot'
         signing = 'Set up signing for install-wda'
@@ -41,7 +42,7 @@ Register-ArgumentCompleter -Native -CommandName 'iphonectl', 'iphonectl.cmd' -Sc
     if ($wordToComplete -like '-*') {
         if ($command -in 'dashboard', 'status', 'front', 'watch', 'network') { $choices['-ShowDetails'] = 'Extra output to diagnose problems' }
         if ($command -eq 'update') { $choices['-Yes'] = 'Install without asking' }
-        if ($command -eq 'dashboard') { $choices['-NoBrowser'] = 'Only print the link'; $choices['-Listen'] = 'Address of this PC to listen on, or all' }
+        if ($command -eq 'dashboard') { $choices['-NoBrowser'] = 'Only print the link'; $choices['-KeepReady'] = 'Keep WebDriverAgent running (iOS 15 and 16)'; $choices['-Listen'] = 'Address of this PC to listen on, or all' }
     }
     elseif ($done.Count -eq 1) { $choices = $commands }
     elseif ($done.Count -eq 2 -and $command -eq 'update') { $choices['check'] = 'Only show what is new' }

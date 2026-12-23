@@ -26,6 +26,7 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl signing [request|file]   set up signing for install-wda, one time (see README.txt)
   iphonectl install-wda <name>       iOS 15 and 16: install WebDriverAgent, which tap, swipe and type need
   iphonectl mount <name>             remount the developer image (after a reboot)
+  iphonectl restart <name>           restart a phone (asks you to type its name)
   iphonectl setip <name> <ip>        change a phone's saved IP
   iphonectl remove <name>            unpair and forget a phone (asks you to type its name)
   iphonectl update [check]           install the latest version from GitHub (check = only look)
@@ -33,6 +34,7 @@ Run setup.cmd first: it installs everything this script needs.
 
 Options:
   -Listen <ip>    dashboard: let other devices open it too, at this address of the PC. "all" means every address
+  -KeepReady      dashboard: iOS 15 and 16: keep WebDriverAgent running, so control does not depend on starting it
   -NoBrowser      dashboard: only print the link, do not open the browser
   -ShowDetails    dashboard, status, front, watch, network: extra output to diagnose problems
                   (iOS 17 and later: also check, open, close, shot, mount)
@@ -47,6 +49,7 @@ param(
     [Parameter(Position = 3, ValueFromRemainingArguments = $true)][string[]]$More,   # tap and swipe
     [switch]$Yes,          # update: do not ask
     [string]$Listen,       # dashboard: address of this PC to listen on, or all. Without it, only this PC can connect
+    [switch]$KeepReady,    # dashboard: keep WebDriverAgent running all the time
     [switch]$NoBrowser,    # dashboard: only print the link
     [switch]$ShowDetails   # extra output for dashboard, status, front, watch and network, to diagnose problems
 )
@@ -226,6 +229,7 @@ The phone is saved, but Developer Mode is off. On the phone:"
         if ($Listen) { $options += '--listen', $Listen }
         if ($NoBrowser) { $options += '--no-browser' }
         if ($ShowDetails) { $options += '--debug' }
+        if ($KeepReady) { $options += '--keep-ready' }
         $env:IPHONECTL_PARENT = $PID   # the dashboard ends when this PowerShell does
         Invoke-Helper $options 'dashboard.py'
     }
@@ -295,6 +299,14 @@ The phone is saved, but Developer Mode is off. On the phone:"
         Need ($Name -and $Value)
         $p = Get-Phone $Name
         Save-Phone $p.Name $p.Udid $Value $p.Ios
+    }
+    'restart' {
+        Need ([bool]$Name)
+        $p = Get-Phone $Name
+        Write-Host "This restarts $($p.Name) ($($p.Ip), iOS $($p.Ios)). Nothing on it is erased."
+        Write-Host 'If it has a passcode, it stays off Wi-Fi until somebody unlocks it in person.'
+        if ("$(Read-Host 'Type the name of the phone to confirm')".Trim() -cne $p.Name) { Fail 'the name does not match, so nothing was restarted' }
+        Invoke-Helper @($p.Ip, $p.Udid) 'restart.py'
     }
     'remove' {
         Need ([bool]$Name)

@@ -192,6 +192,19 @@ class Wda:
         """The bundle ID of the app on screen."""
         return (await self.ask("GET", "/wda/activeAppInfo", limit=15))["value"].get("bundleId")
 
+    async def app(self, what, bundle):
+        """what: activate or terminate."""
+        for attempt in range(2):
+            if self.session is None:
+                await self._open_session()
+            try:
+                await self.ask("POST", f"/session/{self.session}/wda/apps/{what}", {"bundleId": bundle}, 45)
+                return
+            except SessionGone:
+                self.session = None
+                if attempt:
+                    raise
+
     async def start(self):
         await self.stop()
         try:
@@ -233,9 +246,8 @@ class Wda:
         self.file.write_text(json.dumps({"key": self.key}))
         if front:  # starting the runner put it in front of the app that was open
             # Not through app control, which iOS 16 and earlier can refuse while WebDriverAgent is running.
-            await self._open_session()
             try:
-                await self.ask("POST", f"/session/{self.session}/wda/apps/activate", {"bundleId": front[0]}, 45)
+                await self.app("activate", front[0])
             except (NotRunning, RuntimeError):
                 pass  # the app then stays in the background, which is no reason to give up
             await asyncio.sleep(1)
