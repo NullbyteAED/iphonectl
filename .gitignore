@@ -9,3 +9,10 @@ script-policy-changed.txt
 phones.csv*
 *.plist
 dashboard-key.txt
+iphone-udids.txt
+*.pem
+*.cer
+*.p12
+*.mobileprovision
+*.certSigningRequest
+*.ipa

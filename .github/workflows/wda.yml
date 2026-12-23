@@ -34,7 +34,7 @@ jobs:
       - name: Keep only what the phones use, and check it
         run: |
           cd out/Payload && plutil -p WebDriverAgentRunner-Runner.app/Info.plist
-          find . -name _CodeSignature -type d -prune -exec rm -rf {} +
+          find . \( -name _CodeSignature -o -name '*.dSYM' \) -type d -prune -exec rm -rf {} +
           find . -type f | while read -r f; do
             file -b "$f" | grep -q Mach-O || continue
             if lipo -info "$f" | grep -q '^Architectures'; then lipo "$f" -thin arm64 -output "$f.thin" && mv "$f.thin" "$f"; fi

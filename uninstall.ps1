@@ -32,7 +32,7 @@ if (Test-Path $Phones) { $list = @(Import-Csv $Phones) }
 
 if ($list.Count -gt 0) {
     Write-Host "`nSaved phones: $(($list | ForEach-Object { $_.Name }) -join ', ')"
-    if (Ask 'Also forget these phones? You would have to pair them again over USB to use them later.') {
+    if (Ask 'Also forget these phones, and the signing key of install-wda if there is one? You would have to pair them again over USB to use them later.') {
         foreach ($p in $list) {
             $done = $false
             if (Test-Path $VenvPython) {

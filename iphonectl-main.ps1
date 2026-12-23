@@ -17,6 +17,12 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl network <name>           Wi-Fi or Ethernet, and the Wi-Fi name if iOS reveals it
   iphonectl dashboard [port]         watch and control the phones in a browser
   iphonectl shot  <name> [file.png]  save a screenshot of the phone
+  iphonectl tap   <name> <x> <y>     tap: 50 50 is the middle, 0 0 the top left, 100 100 the bottom right
+  iphonectl swipe <name> <x> <y> <x2> <y2>   swipe between two points, in the same percentages
+  iphonectl type  <name> "<text>"    type into the text field that is selected on the phone
+  iphonectl udids [file.txt]         save the phones as a list that Apple's device registration accepts
+  iphonectl signing [request|file]   set up signing for install-wda, one time (see README.txt)
+  iphonectl install-wda <name>       iOS 15 and 16: install WebDriverAgent, which tap, swipe and type need
   iphonectl mount <name>             remount the developer image (after a reboot)
   iphonectl setip <name> <ip>        change a phone's saved IP
   iphonectl remove <name>            unpair and forget a phone (asks you to type its name)
@@ -29,6 +35,7 @@ param(
     [Parameter(Position = 0)][string]$Command,
     [Parameter(Position = 1)][string]$Name,
     [Parameter(Position = 2)][string]$Value,
+    [Parameter(Position = 3, ValueFromRemainingArguments = $true)][string[]]$More,   # tap and swipe
     [switch]$Yes,          # update: do not ask
     [switch]$NoBrowser,    # dashboard: only print the link
     [switch]$ShowDetails   # extra output for status, front, watch and network, to diagnose problems
@@ -221,6 +228,42 @@ The phone is saved, but Developer Mode is off. On the phone:"
             Pmd (@('developer', 'screenshot', $file) + $net) 'could not take a screenshot'
         }
         "saved $file"
+    }
+    { $_ -in 'tap', 'swipe' } {
+        $points = @(@($Value) + @($More) | Where-Object { $_ })
+        Need ($Name -and $points.Count -eq $(if ($Command -eq 'tap') { 2 } else { 4 }))
+        $p = Get-Phone $Name
+        Invoke-Helper (@($Command.ToLower(), $p.Ip, $p.Udid) + $points) 'touch.py'
+    }
+    'type' {
+        Need ($Name -and $Value)
+        if ($More) { Fail 'put the text in quotes, so that it is one piece' }
+        $p = Get-Phone $Name
+        # The text travels in a variable, because Windows PowerShell damages quotes inside arguments.
+        $env:IPHONECTL_TEXT = $Value
+        Invoke-Helper @('type', $p.Ip, $p.Udid) 'touch.py'
+    }
+    'udids' {
+        $all = @(Get-Phones)
+        if ($all.Count -eq 0) { Fail 'no phones saved yet (see: iphonectl add)' }
+        $file = if ($Name) { $Name } else { 'iphone-udids.txt' }
+        $file = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file)
+        if (Test-Path -LiteralPath $file) { Fail "$file already exists" }
+        $lines = @("Device ID`tDevice Name`tDevice Platform") + @($all | ForEach-Object { "$($_.Udid)`t$($_.Name)`tios" })
+        [IO.File]::WriteAllText($file, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+        $all | ForEach-Object { "$($_.Name)`t$($_.Udid)" }
+        "saved $file"
+    }
+    'signing' {
+        if (-not $Name -or $Name -eq 'request') { Invoke-Helper @($Name | Where-Object { $_ }) 'signing.py' }
+        $file = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Name)
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "there is no file $file" }
+        Invoke-Helper @($file) 'signing.py'
+    }
+    'install-wda' {
+        Need ([bool]$Name)
+        $p = Get-Phone $Name
+        Invoke-Helper @('install', $p.Ip, $p.Udid, $p.Name) 'touch.py'
     }
     'mount' {
         Need ([bool]$Name)

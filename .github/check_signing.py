@@ -25,6 +25,7 @@ def make(name, issuer_name, issuer_key, ca):
     builder = builder.serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=9))
     builder = builder.add_extension(x509.BasicConstraints(ca, None), True)
     if not ca:
+        builder = builder.add_extension(x509.KeyUsage(True, *[False] * 8), True)
         builder = builder.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CODE_SIGNING]), True)
     return key, builder.sign(issuer_key or key, hashes.SHA256())
 

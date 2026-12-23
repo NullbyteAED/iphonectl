@@ -1,9 +1,9 @@
 # Shared by setup.ps1, update.ps1 and uninstall.ps1.
 $RepoUrl = if ($env:IPHONECTL_REPO) { $env:IPHONECTL_REPO } else { 'https://github.com/NullbyteAED/iphonectl' }
 $RepoBranch = 'main'
-$RepoFileNames = '.gitignore', '.gitattributes'
+$RepoFileNames = '.gitignore', '.gitattributes', '.github'
 $OldScript = 'iphonectl.ps1'   # name used before; PowerShell would run it instead of iphonectl.cmd
-$ProgramFileNames = 'iphonectl-main.ps1', 'iphonectl.cmd', 'setup.ps1', 'setup.cmd', 'update.ps1', 'uninstall.ps1', 'uninstall.cmd', 'lib.ps1', 'appstate.py', 'pairing.py', 'device.py', 'phone.py', 'helper.py', 'remove.py', 'adding.py', 'network.py', 'dashboard.py', 'dashboard.html', 'completion.ps1', 'requirements.txt', 'README.txt'
+$ProgramFileNames = 'iphonectl-main.ps1', 'iphonectl.cmd', 'setup.ps1', 'setup.cmd', 'update.ps1', 'uninstall.ps1', 'uninstall.cmd', 'lib.ps1', 'appstate.py', 'pairing.py', 'device.py', 'phone.py', 'helper.py', 'remove.py', 'adding.py', 'network.py', 'touch.py', 'signing.py', 'dashboard.py', 'dashboard.html', 'completion.ps1', 'requirements.txt', 'README.txt'
 $SleepNote = 'sleep-before-setup.txt'
 $PolicyNote = 'script-policy-changed.txt'
 
@@ -92,7 +92,7 @@ function Remove-Program([string]$Dir, [string[]]$Keep = @()) {
     if (Test-Path (Join-Path $venv 'pyvenv.cfg')) { Remove-Item -LiteralPath $venv -Recurse -Force }
     foreach ($f in ($ProgramFileNames + $RepoFileNames + $OldScript + $SleepNote + $PolicyNote)) {
         $path = Join-Path $Dir $f
-        if ($Keep -notcontains $f -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Force }
+        if ($Keep -notcontains $f -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
     Remove-UserPath $Dir
     Remove-Completion $Dir

@@ -328,7 +328,9 @@ def sign_ipa(ipa, key, certificates, profile_data):
             item.create_system = 3  # so that the permissions below count
             item.external_attr = (0o100755 if data[:4] == b"\xcf\xfa\xed\xfe" else 0o100644) << 16
             archive.writestr(item, data)
-    return out.getvalue(), bundle, info.get("MinimumOSVersion", "15.0")
+    versions = [plistlib.loads(d).get("MinimumOSVersion", "0") for n, d in files.items() if n.endswith("Info.plist")]
+    oldest = max([*versions, "15.0"], key=lambda v: [int(n) for n in v.split(".")])  # our build is made for iOS 15
+    return out.getvalue(), bundle, oldest
 
 
 # ---- iphonectl signing

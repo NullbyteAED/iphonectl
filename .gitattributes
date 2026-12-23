@@ -4,3 +4,5 @@
 *.txt text eol=crlf
 *.py text eol=lf
 *.html text eol=lf
+*.yml text eol=lf
+*.patch text eol=lf

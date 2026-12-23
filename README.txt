@@ -48,6 +48,48 @@ Screenshots stay in memory: a new one replaces the old one.
 Phones with iOS 17 or later each get a helper process. The helpers end when
 the dashboard ends, even if it is killed.
 
+TAP, SWIPE AND TYPE
+  iphonectl tap   phone1 50 80           tap in the middle, 80% of the way down
+  iphonectl swipe phone1 50 80 50 20     swipe up
+  iphonectl type  phone1 "some text"     into the field that is selected
+Positions are percentages of the screen from the top left, in portrait.
+In the dashboard, click a screenshot and choose Control phone.
+
+iOS 27 and later: nothing to install.
+iOS 15 and 16: needs WebDriverAgent, a free test app, signed with your own
+paid Apple developer account (see below). iOS 12 to 14 and 17 to 26: not
+possible with this version.
+
+WebDriverAgent starts at the first tap, which takes a while. Starting it sends
+the open app to the background for a moment, and then brings it back. The
+dashboard keeps it running for 15 minutes after the last tap, and the commands
+use that one too. Without the dashboard, every command starts it again.
+While it runs, it listens on port 8100 of the phone, and only answers whoever
+has its key. The connection is not encrypted, so keep the phones on a network
+that you trust.
+
+WEBDRIVERAGENT, ONCE FOR ALL PHONES
+1. iphonectl udids
+   Saves iphone-udids.txt. At https://developer.apple.com/account/resources
+   choose Devices > + > Register Multiple Devices, and upload it.
+2. iphonectl signing request
+   Under Certificates > + > Apple Development, upload the file it names.
+   Download the certificate, and run: iphonectl signing <file.cer>
+3. Under Identifiers > + > App IDs > App, register this explicit bundle ID:
+     br.dev.nullbyte.wda.xctrunner
+4. Under Profiles > + > iOS App Development, choose that App ID, your
+   certificate and all the phones. Download the profile, and run:
+     iphonectl signing <file.mobileprovision>
+5. On GitHub, open Actions > Build WebDriverAgent, the latest run, and
+   download WebDriverAgent-unsigned at the bottom. Then run:
+     iphonectl signing WebDriverAgent-unsigned.zip
+6. For each phone: iphonectl install-wda phone1
+   On the phone: Settings > Developer > turn on Enable UI Automation.
+New phones: register them, edit the profile, download it, and repeat 4 and 6.
+Once a year the certificate and the profile end, and need renewing.
+The private key is in %USERPROFILE%\.iphonectl\signing. Keep it private.
+WebDriverAgent is a separate app. Installing it changes no other app or key.
+
 UPDATES
   iphonectl update              show what is new, ask, and install it
   iphonectl update check        only show what is new
