@@ -241,6 +241,15 @@ async def type_new(services, text):
             await asyncio.sleep(0.02)
 
 
+def edge_of(a):
+    """The screen edge that a swipe comes in from, or None. iOS wants to be told about these: without it, a
+    swipe up from the bottom does not go to the home screen, and one from the top opens nothing."""
+    across, down = a["x2"] - a["x"], a["y2"] - a["y"]
+    if abs(down) >= abs(across):
+        return "BOTTOM" if a["y"] >= 95 and down < 0 else "TOP" if a["y"] <= 5 and down > 0 else None
+    return "LEFT" if a["x"] <= 5 and across > 0 else "RIGHT" if a["x"] >= 95 and across < 0 else None
+
+
 async def do_new(services, action):
     """For iOS 27 and later, through the tunnel."""
     if major(services.product_version) < FIRST_WITH_INPUT:
@@ -248,13 +257,14 @@ async def do_new(services, action):
     if action["kind"] == "type":
         await type_new(services, action["text"])
         return
-    from pymobiledevice3.remote.core_device.hid_service import IndigoHIDService
+    from pymobiledevice3.remote.core_device import hid_service as hid
 
-    async with IndigoHIDService(services) as service:
+    async with hid.IndigoHIDService(services) as service:
         if action["kind"] == "tap":
             await service.tap(action["x"] / 100, action["y"] / 100)
         else:
-            await service.drag(*(action[n] / 100 for n in ("x", "y", "x2", "y2")))
+            edge = getattr(hid, f"DIGITIZER_EDGE_{edge_of(action) or 'NONE'}")
+            await service.drag(*(action[n] / 100 for n in ("x", "y", "x2", "y2")), edge=edge)
 
 
 async def install(ip, udid, name):

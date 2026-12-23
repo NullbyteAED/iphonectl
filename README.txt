@@ -51,6 +51,8 @@ the dashboard ends, even if it is killed.
 TAP, SWIPE AND TYPE
   iphonectl tap   phone1 50 80           tap in the middle, 80% of the way down
   iphonectl swipe phone1 50 80 50 20     swipe up
+  iphonectl swipe phone1 50 100 50 40    from the bottom edge: home (phones without
+                                         a Home button)
   iphonectl type  phone1 "some text"     into the field that is selected
 Positions are percentages of the screen from the top left, in portrait.
 In the dashboard, click a screenshot and choose Control phone.
