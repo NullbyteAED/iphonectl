@@ -15,7 +15,9 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl watch <name>             print app changes as they happen (Ctrl+C stops)
   iphonectl battery [name]           charge level and charging state (no name = all phones)
   iphonectl network <name>           Wi-Fi or Ethernet, and the Wi-Fi name if iOS reveals it
-  iphonectl dashboard [port] [-Listen <address>]   watch and control the phones in a browser
+  iphonectl dashboard [port]         watch and control the phones in a browser (port 8377 if you give none)
+  iphonectl dashboard -Listen <ip>   let other devices open it too, at this address of the PC, or: all
+  iphonectl dashboard -NoBrowser     only print the link
   iphonectl shot  <name> [file.png]  save a screenshot of the phone
   iphonectl tap   <name> <x> <y>     tap: 50 50 is the middle, 0 0 the top left, 100 100 the bottom right
   iphonectl swipe <name> <x> <y> <x2> <y2>   swipe between two points, in the same percentages
