@@ -46,6 +46,20 @@ It can also add phones (plugged into this PC by USB) and remove them.
 Only this PC can open the page, and only with the link the command prints.
 The window prints a line with the time whenever a phone starts to fail or works
 again. Add -ShowDetails to see what happens underneath.
+
+On iOS 16 and earlier the app on screen is read every 5 minutes, or when you
+click Check now: Apple's service for it can get stuck if it is used more, and
+then only a restart of the phone helps. If the developer image is missing, the
+dashboard mounts it by itself, as soon as the phone is unlocked.
+
+To leave the phones alone for a long time:
+- Have another way into this PC, such as Remote Desktop over a VPN, and try it.
+- Do not let Windows sleep, or restart for updates, while you are away.
+- "iphonectl dashboard -KeepReady" keeps WebDriverAgent running on iOS 15 and
+  16. Then taps, opening and closing do not depend on starting it later.
+- A phone with a passcode that restarts stays off Wi-Fi until it is unlocked in
+  person. Do not remove the passcode: apps can lose keys that depend on it.
+
 To open it from other devices, listen on a network address of this PC:
   iphonectl dashboard -Listen 192.168.1.10
   iphonectl dashboard 9000 -Listen all      every network, on port 9000

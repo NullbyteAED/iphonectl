@@ -30,10 +30,11 @@ from pydantic import BaseModel
 
 import device
 import remove as removal
+import restart
 import touch
 from adding import Adding
 from device import explain
-from phone import CHECK_EVERY, make_phone
+from phone import CHECK_EVERY, Phone, make_phone
 
 HERE = Path(__file__).resolve().parent
 CONF = Path.home() / ".iphonectl"
@@ -62,9 +63,28 @@ async def check_and_log(phone):
     if now != logged.get(phone.udid, ""):
         log(phone, now or "everything works again")
     logged[phone.udid] = now
+    if phone.needs_mount and time.monotonic() >= phone.mount_due:
+        await mount_by_itself(phone)
 
 
-def start_check(phone):
+async def mount_by_itself(phone):
+    """After a restart, a phone needs its developer image again. That can only work once it is unlocked."""
+    try:
+        await asyncio.wait_for(phone.mount(), 600)
+        phone.mount_failures = 0
+        log(phone, "mounted the developer image again")
+        phone.next_check = 0
+    except Exception as e:
+        phone.mount_failures += 1
+        wait = min(60 * 2 ** phone.mount_failures, 1800)
+        phone.mount_due = time.monotonic() + wait
+        log(phone, f"could not mount the developer image: {explain(e)}. Next try in {wait // 60} minutes")
+
+
+def start_check(phone, asked=False):
+    """asked: somebody wants to see the result now, so read everything."""
+    if asked:
+        phone.look_at_apps()
     if phone.udid not in checks or checks[phone.udid].done():
         checks[phone.udid] = asyncio.create_task(check_and_log(phone))
 
@@ -175,13 +195,13 @@ async def screen(udid: str):
 @app.post("/api/check")
 async def check_all():
     for phone in phones.values():
-        start_check(phone)
+        start_check(phone, asked=True)
     return {"ok": True}
 
 
 @app.post("/api/phones/{udid}/check")
 async def check_one(udid: str):
-    start_check(find(udid))
+    start_check(find(udid), asked=True)
     return {"ok": True}
 
 
@@ -199,7 +219,7 @@ async def act(phone, work, limit=150):
         log(phone, f"an action failed: {explain(e)}")
         raise HTTPException(502, explain(e))
     await asyncio.sleep(1.5)  # let the phone finish its animation before the new screenshot
-    start_check(phone)
+    start_check(phone, asked=True)
     return {"ok": True}
 
 
@@ -219,6 +239,28 @@ async def close_app(udid: str, choice: AppChoice):
 async def mount_image(udid: str):
     phone = find(udid)
     return await act(phone, phone.mount(), 600)  # the first time, the image is downloaded
+
+
+class NameTyped(BaseModel):
+    name: str
+
+
+@app.post("/api/phones/{udid}/restart")
+async def restart_phone(udid: str, typed: NameTyped):
+    phone = find(udid)
+    if typed.name != phone.name:
+        raise HTTPException(400, "The name does not match, so nothing was restarted.")
+    if udid in checks:
+        checks[udid].cancel()
+    phone.stop()
+    log(phone, "restarting, because somebody asked for it")
+    try:
+        await device.contained(restart.restart(phone.ip, udid), 60)
+    except Exception as e:
+        raise HTTPException(502, explain(e))
+    phone.next_check = time.monotonic() + 45
+    phone.look_at_apps()
+    return {"message": f"{phone.name} is restarting. If it has a passcode, somebody has to unlock it before it is back on Wi-Fi."}
 
 
 class Touch(BaseModel):
@@ -296,10 +338,6 @@ async def cancel_add():
         await asyncio.wait({adding_task})
         read_phones()
     return {"ok": True}
-
-
-class NameTyped(BaseModel):
-    name: str
 
 
 @app.post("/api/phones/{udid}/remove")
@@ -398,6 +436,7 @@ def main():
     parser.add_argument("--listen", type=listen_address, default="127.0.0.1")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--keep-ready", action="store_true")
     options = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO if options.debug else logging.ERROR, format="%(asctime)s  %(name)s: %(message)s")
@@ -412,6 +451,7 @@ def main():
         return 1
 
     device.Shared.keep = True
+    Phone.keep_ready = options.keep_ready
     follow_parent()
     KEY = load_key()
 
