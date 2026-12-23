@@ -7,6 +7,7 @@ needs no administrator rights, but a process can hold only one tunnel at a time.
 
 import asyncio
 import io
+import sys
 from contextlib import asynccontextmanager
 
 from PIL import Image
@@ -62,9 +63,14 @@ async def close_quietly(closing):
 
 
 class Shared:
-    """One connection to a phone, used by everything in this process that needs it at the same time."""
+    """One connection to a phone, used by everything in this process that needs it.
+
+    About ten seconds after any connection from this PC to a phone closes, iOS ends the services of all the
+    others from the same PC. So there is only one per phone. The dashboard sets keep, and then it also stays
+    open between uses: closing it after a check would cut off whatever starts in the next seconds."""
 
     open = {}
+    keep = False
 
     def __init__(self):
         self.users = 0
@@ -74,8 +80,6 @@ class Shared:
 
 @asynccontextmanager
 async def session(ip, udid):
-    """When one connection to a phone closes, iOS soon ends the services of every other connection from the same
-    PC. So there is only one per phone, and it closes when nobody uses it any more."""
     shared = Shared.open.setdefault((ip, udid), Shared())
     shared.users += 1
 
@@ -85,6 +89,12 @@ async def session(ip, udid):
 
     try:
         async with shared.lock:
+            if shared.lockdown is not None and shared.users == 1:  # it was idle, so see whether it still works
+                try:
+                    await contained(shared.lockdown.get_value(key="ProductVersion"), 15)
+                except Exception:
+                    old, shared.lockdown = shared.lockdown, None
+                    await close_quietly(old.close())
             if shared.lockdown is None:
                 shared.lockdown = await contained(create_using_mobdev2(ip, udid=udid), 25)
         yield shared.lockdown
@@ -93,23 +103,38 @@ async def session(ip, udid):
         raise
     finally:
         shared.users -= 1
-        if not shared.users:
+        kept = Shared.keep and shared.lockdown is not None and Shared.open.get((ip, udid)) is shared
+        if not shared.users and not kept:
             forget()
             if shared.lockdown is not None:
                 await close_quietly(shared.lockdown.close())
 
 
+async def release(udid):
+    """Closes a connection that was kept open and is not in use."""
+    for key, shared in list(Shared.open.items()):
+        if key[1] == udid and not shared.users:
+            del Shared.open[key]
+            if shared.lockdown is not None:
+                await close_quietly(shared.lockdown.close())
+
+
+SETTLE = 12  # seconds. iOS takes about ten to end everything after a connection from this PC closed
+
+
 @asynccontextmanager
 async def instruments(services):
-    """The service for app control and process lists. The phone can hang up on it right after another connection
-    was closed, so that gets a second chance."""
+    """The service for app control and process lists. The phone hangs up on it when another connection from this PC
+    has just closed, so it gets a second chance after that has passed."""
     provider = DvtProvider(services)
     try:
         await contained(provider.connect(), 30)
     except DROPPED:
         if needs_tunnel(services.product_version):
             raise
-        await asyncio.sleep(4)
+        if not Shared.keep:
+            print(f"The phone hung up. Trying once more in {SETTLE} seconds...", file=sys.stderr, flush=True)
+        await asyncio.sleep(SETTLE)
         provider = DvtProvider(services)
         await contained(provider.connect(), 30)
     try:

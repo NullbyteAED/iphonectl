@@ -354,6 +354,7 @@ def main():
               f"Otherwise choose another one: iphonectl dashboard {options.port + 1}", file=sys.stderr)
         return 1
 
+    device.Shared.keep = True
     follow_parent()
     KEY = load_key()
     link = f"http://127.0.0.1:{options.port}/?key={KEY}"

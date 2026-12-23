@@ -59,8 +59,11 @@ class Phone:
             self.wda.task.cancel()
             self.wda.file.unlink(missing_ok=True)
         self.wda = None
+        self.closing = asyncio.ensure_future(device.release(self.udid))
 
     def update(self, row):
+        if getattr(self, "ip", row["Ip"]) != row["Ip"]:
+            self.closing = asyncio.ensure_future(device.release(self.udid))
         self.name, self.ip, self.ios = row["Name"], row["Ip"], row["Ios"]
 
     @asynccontextmanager
