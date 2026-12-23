@@ -17,7 +17,6 @@ import network
 from pymobiledevice3.exceptions import DvtException, ExtractingStackshotError, InvalidServiceError, StartServiceError
 from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import CoreProfileSessionTap
 from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
-from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.notifications import Notifications
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
@@ -102,13 +101,13 @@ async def front_apps(dvt, apps, marked, apps_info, debug=False):
 
 
 async def open_app(lockdown, bundle):
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt, ProcessControl(dvt) as control:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt, ProcessControl(dvt) as control:
         await control.launch(bundle, kill_existing=False)
 
 
 async def close_app(lockdown, bundle, apps_info=None):
     """Returns the process IDs that were stopped, which is an empty list if the app was not running."""
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt:
         apps, _ = await running_apps(services, dvt, apps_info)
         pids = [pid for pid, label in apps.items() if label == bundle]
         async with ProcessControl(dvt) as control:
@@ -118,7 +117,7 @@ async def close_app(lockdown, bundle, apps_info=None):
 
 
 async def show(args, lockdown):
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt:
         apps_info = await installed_apps(services)
         apps, marked = await running_apps(services, dvt, apps_info)
         try:
@@ -159,7 +158,7 @@ def app_states(message):
 
 async def watch(args, lockdown):
     print("Watching for app changes. Press Ctrl+C to stop.", flush=True)
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt, Notifications(dvt) as notifications:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt, Notifications(dvt) as notifications:
         async for message in notifications:
             if args.debug:
                 print(message, file=sys.stderr, flush=True)
@@ -218,7 +217,7 @@ async def do_close(args, lockdown):
 
 
 async def do_shot(args, lockdown):
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt:
         Path(args.bundle).write_bytes(await device.take_screenshot(services, dvt))
     print(f"saved {args.bundle}")
     return 0
@@ -232,7 +231,7 @@ async def do_mount(args, lockdown):
 async def do_network(args, lockdown):
     print(f"IP address:    {args.host}")
     print(f"Wi-Fi MAC:     {lockdown.wifi_mac_address or 'unknown'} (iOS can use a private one per network instead)", flush=True)
-    async with device.developer(lockdown) as services, DvtProvider(services) as dvt:
+    async with device.developer(lockdown) as services, device.instruments(services) as dvt:
         info = await network.read(lockdown, dvt, args.host)
     print(f"Connected by:  {info['kind']} ({info['interface']})" if info["kind"] else "Connected by:  unknown")
     if info["kind"] == "Wi-Fi":
@@ -248,7 +247,7 @@ async def do_check(args, lockdown):
     print("pairing:    ok", flush=True)
     async with device.developer(lockdown) as services:
         print("tunnel:     ok", flush=True)
-        async with DvtProvider(services) as dvt, DeviceInfo(dvt) as info:
+        async with device.instruments(services) as dvt, DeviceInfo(dvt) as info:
             await info.proclist()
     print("app control: ok")
     return 0

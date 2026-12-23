@@ -11,18 +11,22 @@ from contextlib import asynccontextmanager
 
 from PIL import Image
 
-from pymobiledevice3.exceptions import AlreadyMountedError, InvalidServiceError, StartServiceError
+from pymobiledevice3.exceptions import AlreadyMountedError, ConnectionTerminatedError, InvalidServiceError, StartServiceError
 from pymobiledevice3.lockdown import create_using_mobdev2
+from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
-from pymobiledevice3.services.mobile_image_mounter import auto_mount
+from pymobiledevice3.services.mobile_image_mounter import DeveloperDiskImageMounter, auto_mount
 from pymobiledevice3.services.screenshot import ScreenshotService
 
 FIRST_WITH_TUNNEL = 17
+DROPPED = (ConnectionTerminatedError, ConnectionError, asyncio.IncompleteReadError)  # the phone hung up
 
 
 def explain(e):
     if isinstance(e, asyncio.TimeoutError):
         return "took too long"
+    if isinstance(e, ConnectionTerminatedError) and "abruptly" in (str(e) or "abruptly"):
+        return "the phone closed the connection"
     return str(e).splitlines()[0] if str(e) else type(e).__name__
 
 
@@ -57,13 +61,67 @@ async def close_quietly(closing):
         pass
 
 
+class Shared:
+    """One connection to a phone, used by everything in this process that needs it at the same time."""
+
+    open = {}
+
+    def __init__(self):
+        self.users = 0
+        self.lock = asyncio.Lock()
+        self.lockdown = None
+
+
 @asynccontextmanager
 async def session(ip, udid):
-    lockdown = await contained(create_using_mobdev2(ip, udid=udid), 25)
+    """When one connection to a phone closes, iOS soon ends the services of every other connection from the same
+    PC. So there is only one per phone, and it closes when nobody uses it any more."""
+    shared = Shared.open.setdefault((ip, udid), Shared())
+    shared.users += 1
+
+    def forget():
+        if Shared.open.get((ip, udid)) is shared:
+            del Shared.open[ip, udid]
+
     try:
-        yield lockdown
+        async with shared.lock:
+            if shared.lockdown is None:
+                shared.lockdown = await contained(create_using_mobdev2(ip, udid=udid), 25)
+        yield shared.lockdown
+    except DROPPED:
+        forget()  # whoever comes next gets a new connection
+        raise
     finally:
-        await close_quietly(lockdown.close())
+        shared.users -= 1
+        if not shared.users:
+            forget()
+            if shared.lockdown is not None:
+                await close_quietly(shared.lockdown.close())
+
+
+@asynccontextmanager
+async def instruments(services):
+    """The service for app control and process lists. The phone can hang up on it right after another connection
+    was closed, so that gets a second chance."""
+    provider = DvtProvider(services)
+    try:
+        await contained(provider.connect(), 30)
+    except DROPPED:
+        if needs_tunnel(services.product_version):
+            raise
+        await asyncio.sleep(4)
+        provider = DvtProvider(services)
+        await contained(provider.connect(), 30)
+    try:
+        yield provider
+    finally:
+        await close_quietly(provider.close())
+
+
+async def image_is_mounted(lockdown):
+    """For iOS 16 and earlier."""
+    async with DeveloperDiskImageMounter(lockdown) as mounter:
+        return await mounter.is_image_mounted("Developer")
 
 
 class DeveloperModeOff(Exception):
@@ -114,6 +172,8 @@ def as_png(data):
 
 
 async def take_screenshot(services, dvt):
+    """Without dvt, only the other service is used. Older phones have a separate one for screenshots."""
+
     async def usual():
         async with Screenshot(dvt) as service:
             return await service.get_screenshot()
@@ -128,6 +188,8 @@ async def take_screenshot(services, dvt):
         async with ScreenshotService(services) as service:
             return await service.take_screenshot()
 
+    if dvt is None:
+        return await asyncio.to_thread(as_png, bytes(await asyncio.wait_for(other(), 25)))
     try:
         data = await asyncio.wait_for(usual(), 25)
         if not data:
