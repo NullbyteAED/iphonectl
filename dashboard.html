@@ -77,6 +77,8 @@ dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
 #big button { border-color: #71858f; }
 #big button:hover:not(:disabled), #big button[aria-pressed="true"] { color: #fff; border-color: #7cc7de; }
 #big.control img { cursor: crosshair; touch-action: none; user-select: none; outline: 3px solid #7cc7de; }
+#keys { margin-right: auto; }
+#big .row { flex-wrap: wrap; }
 #stage { position: relative; width: fit-content; margin: 0 auto; }
 #dot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: rgb(124 199 222 / .6); pointer-events: none; }
 #dot.sent { opacity: .5; }
@@ -157,8 +159,7 @@ dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
   <p id="rate"></p>
   <p id="touch-note" role="status" hidden></p>
   <form id="typing" hidden><input id="typing-text" aria-label="Text to type on the phone" placeholder="Text for the selected field" autocomplete="off" maxlength="2000"><button type="submit">Type</button></form>
-  <div class="row" id="keys" hidden><button type="button" id="go-home">Home</button><button type="button" id="go-recent">Open apps</button></div>
-  <div class="row"><button type="button" id="control" aria-pressed="false">Control phone</button><button type="button" class="cancel">Close</button></div>
+  <div class="row"><span id="keys" hidden><button type="button" id="go-home">Home</button> <button type="button" id="go-recent">Open apps</button></span><button type="button" id="control" aria-pressed="false">Control phone</button><button type="button" class="cancel">Close</button></div>
 </dialog>
 
 <script nonce="__NONCE__">
