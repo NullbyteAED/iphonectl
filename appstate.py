@@ -100,14 +100,14 @@ async def front_apps(dvt, apps, marked, apps_info, debug=False):
     return front
 
 
-async def open_app(lockdown, bundle):
-    async with device.developer(lockdown) as services, device.instruments(services) as dvt, ProcessControl(dvt) as control:
+async def open_app(lockdown, bundle, again=True):
+    async with device.developer(lockdown) as services, device.instruments(services, again) as dvt, ProcessControl(dvt) as control:
         await control.launch(bundle, kill_existing=False)
 
 
-async def close_app(lockdown, bundle, apps_info=None):
+async def close_app(lockdown, bundle, apps_info=None, again=True):
     """Returns the process IDs that were stopped, which is an empty list if the app was not running."""
-    async with device.developer(lockdown) as services, device.instruments(services) as dvt:
+    async with device.developer(lockdown) as services, device.instruments(services, again) as dvt:
         apps, _ = await running_apps(services, dvt, apps_info)
         pids = [pid for pid, label in apps.items() if label == bundle]
         async with ProcessControl(dvt) as control:

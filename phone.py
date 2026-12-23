@@ -151,22 +151,21 @@ class Phone:
                 self.ready_due = time.monotonic() + APP_CONTROL_AT_MOST
         if self.ready_problem:
             self.problems["state of WebDriverAgent"] = self.ready_problem
-        if self.wda and self.wda.running:
-            try:
-                await device.contained(self._ask_webdriveragent(), 20)
-                self.app_problem = None
-                return
-            except Exception:
-                await self.wda.stop()  # it is gone or stuck
         if time.monotonic() >= self.apps_due:
             await self._use_app_control(lockdown)
+        if self.wda and self.wda.running:  # it knows the app on screen at any time
+            try:
+                await device.contained(self._ask_webdriveragent(), 20)
+                return  # and can stand in for app control, so a problem with that does not matter now
+            except Exception:
+                await self.wda.stop()  # it is gone or stuck
         if self.app_problem:
             self.problems["app on screen"] = self.app_problem
 
     async def _use_app_control(self, lockdown):
         self.front, self.running = None, []
         try:
-            async with device.instruments(lockdown) as dvt:
+            async with device.instruments(lockdown, not (self.wda and self.wda.running)) as dvt:
                 await device.contained(self._read_apps(lockdown, dvt))
                 await self._read_network(lockdown, dvt)
             self.app_problem, self.failures = None, 0
@@ -174,7 +173,7 @@ class Phone:
             self.failures += 1
             device.renew(self.udid)  # in case it is this connection that went bad
             self.app_problem = (
-                f"{explain(e)}. Its service for app control is not responding, so apps cannot be opened, closed or tapped. "
+                f"{explain(e)}. Its service for app control is not responding, so opening, closing and tapping can fail too. "
                 "It is tried again less and less often. If that does not help, only a restart of the phone does")
         wait = min(APP_CONTROL_EVERY * 2 ** self.failures, APP_CONTROL_AT_MOST)
         self.apps_due = time.monotonic() + wait
@@ -186,7 +185,7 @@ class Phone:
     async def _ask_webdriveragent(self):
         bundle = await self.wda.active_app()
         self.front = [bundle] if bundle and bundle not in appstate.NEVER_THE_APP else []
-        self.running = list(self.front)
+        self.running = [*self.front, *(b for b in self.running if b not in self.front)]
         self.front_at = time.time()
 
     async def _part(self, what, work):
@@ -253,27 +252,31 @@ class Phone:
                 await self._read_installed(lockdown)
             if bundle not in self.info:
                 raise ValueError(f"{bundle} is not installed on this phone")
-            if not await self._through_webdriveragent("activate", bundle):
-                await appstate.open_app(lockdown, bundle)
+            await self._app_control("activate", bundle, lambda again: appstate.open_app(lockdown, bundle, again))
 
     async def close(self, bundle):
         await self.end_live()
         async with self.lock, self.connect() as lockdown:
-            if await self._through_webdriveragent("terminate", bundle):
-                return
-            if not await appstate.close_app(lockdown, bundle, self.info or None):
+            stopped = await self._app_control(
+                "terminate", bundle, lambda again: appstate.close_app(lockdown, bundle, self.info or None, again))
+            if not stopped:
                 raise ValueError(f"{self.title(bundle)} is not running")
 
-    async def _through_webdriveragent(self, what, bundle):
-        """While WebDriverAgent runs, it does the work. The service for app control is not needed then."""
-        if not (self.wda and self.wda.running):
-            return False
+    async def _app_control(self, what, bundle, work):
+        """Opening and closing never need WebDriverAgent. If it happens to run, it is the way out when the phone's own
+        service does not answer, and then there is no point in waiting for a second try of that."""
+        spare = bool(self.wda and self.wda.running)
         try:
-            await self.wda.app(what, bundle)
-            return True
-        except (touch.NotRunning, RuntimeError):
-            await self.wda.stop()
-            return False
+            return await work(not spare)
+        except (*device.DROPPED, asyncio.TimeoutError):
+            if not spare:
+                raise
+            try:
+                await device.contained(self.wda.app(what, bundle), 60)
+                return True
+            except Exception:
+                pass
+            raise
 
     def webdriveragent(self):
         if self.wda is None or self.wda.ip != self.ip:

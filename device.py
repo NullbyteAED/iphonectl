@@ -129,14 +129,14 @@ SETTLE = 12  # seconds. iOS takes about ten to end everything after a connection
 
 
 @asynccontextmanager
-async def instruments(services):
+async def instruments(services, again=True):
     """The service for app control and process lists. The phone hangs up on it when another connection from this PC
-    has just closed, so it gets a second chance after that has passed."""
+    has just closed, so it gets a second chance after that has passed, unless again is False."""
     provider = DvtProvider(services)
     try:
         await contained(provider.connect(), 30)
     except DROPPED:
-        if needs_tunnel(services.product_version):
+        if needs_tunnel(services.product_version) or not again:
             raise
         if not Shared.keep:
             print(f"The phone hung up. Trying once more in {SETTLE} seconds...", file=sys.stderr, flush=True)
