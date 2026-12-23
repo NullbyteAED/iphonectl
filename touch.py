@@ -23,7 +23,6 @@ import appstate
 import device
 from device import explain
 from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
-from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.testmanaged.xcuitest import TestConfig, XCUITestService
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
 
@@ -149,7 +148,7 @@ class Wda:
     async def _on_screen(self):
         async with device.session(self.ip, self.udid) as lockdown, device.developer(lockdown) as services:
             info = await appstate.installed_apps(lockdown)
-            async with DvtProvider(services) as dvt:
+            async with device.instruments(services) as dvt:
                 apps, marked = await appstate.running_apps(services, dvt, info)
                 return [apps[pid] for pid in await appstate.front_apps(dvt, apps, marked, info) if apps[pid] in info]
 

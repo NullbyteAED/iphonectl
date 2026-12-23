@@ -23,7 +23,6 @@ from live import Live
 from device import explain
 from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
 from pymobiledevice3.services.diagnostics import DiagnosticsService
-from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 
 CHECK_EVERY = 60  # seconds
 APPS_EVERY = 600  # the list of installed apps changes rarely and is slow to read
@@ -108,12 +107,23 @@ class Phone:
         self.front, self.running = None, []
         async with device.developer(lockdown) as services:
             try:
-                async with DvtProvider(services) as dvt:
+                async with device.instruments(services) as dvt:
                     await self._part("screenshot", self._read_screen(services, dvt))
                     await self._part("app on screen", self._read_apps(services, dvt))
                     await self._read_network(lockdown, dvt)
             except (InvalidServiceError, StartServiceError):
                 self.needs_mount = True
+            except (*device.DROPPED, asyncio.TimeoutError) as e:
+                if device.needs_tunnel(self.ios):
+                    raise
+                if not await device.image_is_mounted(lockdown):
+                    self.needs_mount = True
+                    return
+                # Older phones take screenshots through a separate service, so those can still work.
+                await self._part("screenshot", self._read_screen(services, None))
+                self.problems["app on screen"] = (
+                    f"{explain(e)}, twice. Its service for app control is not responding. If this stays, restart the "
+                    "phone, unlock it, and mount the developer image")
 
     async def _part(self, what, work):
         """One failing reading must not hide the others."""

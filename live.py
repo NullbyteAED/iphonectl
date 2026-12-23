@@ -13,7 +13,6 @@ from PIL import Image
 
 import device
 import touch
-from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 
 IDLE = 10  # seconds without a request for a picture
 HEIGHT = 1400  # pixels; larger pictures only take longer
@@ -47,7 +46,12 @@ class Live:
         async with phone.lock, AsyncExitStack() as open_:
             lockdown = await open_.enter_async_context(phone.connect())
             self.services = await open_.enter_async_context(device.developer(lockdown))
-            dvt = await open_.enter_async_context(DvtProvider(self.services))
+            try:
+                dvt = await open_.enter_async_context(device.instruments(self.services))
+            except (*device.DROPPED, asyncio.TimeoutError):
+                if device.needs_tunnel(phone.ios):
+                    raise
+                dvt = None  # older phones have a separate service for screenshots
             if device.needs_tunnel(phone.ios):
                 self.hid = await open_.enter_async_context(touch.input_service(self.services))
             self.ready.set()
