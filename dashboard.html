@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iphonectl</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+:root {
+  --steel: #d5dde1; --shelf: #eef2f3; --rail: #a9b7be; --ink: #17262e; --quiet: #4b606b;
+  --act: #0a5f7a; --on-act: #fff; --good: #1f6e45; --warn: #8a4b00; --bad: #a3231b; --glass: #0d171c;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --steel: #1b272d; --shelf: #26353c; --rail: #465a64; --ink: #e6edf0; --quiet: #a7b8c0;
+          --act: #7cc7de; --on-act: #0c2029; --good: #83cfa3; --warn: #f0b566; --bad: #ff9d94; --glass: #0a1114; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--steel); color: var(--ink); font: 16px/1.45 Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { border: 1px solid var(--rail); background: transparent; border-radius: 4px; padding: 7px 13px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--act); color: var(--act); }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--act); border-color: var(--act); color: var(--on-act); }
+button.main:hover:not(:disabled) { color: var(--on-act); filter: brightness(1.1); }
+:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 18px clamp(16px, 3vw, 40px); border-bottom: 3px solid var(--rail); }
+h1 { font-size: 24px; margin: 0; font-weight: 600; }
+#summary { margin: 0; flex: 1; color: var(--quiet); }
+#notice { margin: 0; padding: 10px clamp(16px, 3vw, 40px); background: var(--shelf); border-bottom: 3px solid var(--rail); }
+#lost { margin: 0; padding: 10px clamp(16px, 3vw, 40px); background: var(--bad); color: var(--steel); }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr)); gap: 3px; background: var(--rail); border-bottom: 3px solid var(--rail); }
+.phone { background: var(--shelf); padding: 22px clamp(16px, 2vw, 26px); display: grid; grid-template-columns: 158px minmax(0, 1fr); gap: 22px; }
+.screen { width: 158px; aspect-ratio: 9 / 16; padding: 0; border: 5px solid var(--glass); border-radius: 12px; background: var(--glass); color: #b9c8cf; overflow: hidden; align-self: start; display: grid; place-items: center; }
+.screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen span { padding: 10px; font-size: 14px; }
+.screen:hover:not(:disabled) { color: #b9c8cf; }
+.screen:disabled { opacity: 1; }
+.old .screen img { opacity: .4; }
+.facts { min-width: 0; display: flex; flex-direction: column; }
+h2 { font-size: 19px; line-height: 1.25; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.where { margin: 2px 0 14px; overflow-wrap: anywhere; color: var(--quiet); font-size: 14px; }
+.now { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.bundle { margin: 0 0 12px; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
+meter { width: 100%; height: 12px; }
+.battery { margin: 2px 0 0; }
+.health, .age { margin: 0; color: var(--quiet); font-size: 14px; }
+.age { margin-top: 12px; }
+.problem { margin: 10px 0 0; font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
+.low { color: var(--bad); }
+.buttons button { padding: 6px 10px; font-size: 15px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 16px; }
+#empty { background: var(--shelf); padding: 48px clamp(16px, 3vw, 40px); grid-column: 1 / -1; }
+#empty p { max-width: 60ch; margin: 0 0 8px; }
+code { font-family: Consolas, monospace; }
+dialog { border: 0; border-top: 5px solid var(--act); border-radius: 4px; background: var(--shelf); color: var(--ink); width: min(460px, calc(100vw - 32px)); padding: 24px; max-height: calc(100dvh - 32px); }
+dialog::backdrop { background: rgb(8 16 20 / .65); }
+dialog h2 { margin-bottom: 14px; }
+dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
+#typed-label { display: block; margin-bottom: 6px; }
+#yes.danger { background: var(--bad); border-color: var(--bad); color: var(--steel); }
+#new label { display: block; margin: 0 0 6px; }
+#new-form input { margin-bottom: 14px; }
+#new progress { width: 100%; height: 10px; accent-color: var(--act); }
+#new ol { margin: 0; padding-left: 22px; }
+#find, #typed, #new-form input { width: 100%; padding: 9px 11px; border: 1px solid var(--quiet); border-radius: 4px; background: var(--steel); }
+#choices { list-style: none; margin: 10px 0 0; padding: 0; height: min(320px, 45dvh); overflow: auto; border: 1px solid var(--rail); }
+#choices button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 11px; }
+#choices button:hover { background: var(--steel); }
+#choices button:focus-visible { outline-offset: -3px; }
+#choices small { display: block; color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
+#choices .none { padding: 12px; color: var(--quiet); }
+.row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+#big { width: fit-content; max-width: calc(100vw - 32px); padding: 12px; border: 0; background: var(--glass); color: #e6edf0; }
+#big img { display: block; max-width: 100%; max-height: calc(100dvh - 110px); }
+#big .row { margin-top: 10px; }
+#big button { border-color: #71858f; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>iphonectl</h1>
+  <p id="summary" role="status">Loading</p>
+  <button id="all" type="button">Check all now</button>
+  <button id="add" class="main" type="button">Add phone</button>
+</header>
+<p id="notice" role="status" hidden></p>
+<p id="lost" role="alert" hidden></p>
+<main id="phones"></main>
+
+<template id="phone">
+  <section class="phone">
+    <button class="screen" type="button"><img alt="" hidden><span></span></button>
+    <div class="facts">
+      <h2></h2><p class="where"></p>
+      <p class="now"></p><p class="bundle"></p>
+      <meter min="0" max="100" low="20" high="50" optimum="100" aria-label="Battery level"></meter>
+      <p class="battery"></p><p class="health"></p>
+      <p class="age"></p>
+      <p class="problem" role="status"></p>
+      <div class="buttons">
+        <button class="mount main" type="button">Mount developer image</button>
+        <button class="open" type="button">Open app</button>
+        <button class="close" type="button">Close app</button>
+        <button class="check" type="button">Check now</button>
+        <button class="remove" type="button">Remove</button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<dialog id="pick" aria-labelledby="pick-title">
+  <h2 id="pick-title"></h2>
+  <input id="find" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off">
+  <ul id="choices"></ul>
+  <div class="row"><button type="button" class="cancel">Cancel</button></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <label id="typed-label" for="typed" hidden>Type the name of the phone to confirm</label>
+  <input id="typed" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+  <p id="confirm-error" class="problem" role="alert" hidden></p>
+  <div class="row"><button type="button" class="cancel">Cancel</button><button type="button" id="yes" class="main"></button></div>
+</dialog>
+<dialog id="new" aria-labelledby="new-title">
+  <h2 id="new-title">Add a phone</h2>
+  <form id="new-form">
+    <p>Plug the iPhone into the PC that runs iphonectl, by USB, and unlock it. Keep its passcode on.</p>
+    <label for="new-name">Name</label>
+    <input id="new-name" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="rack-01" required>
+    <label for="new-ip">IP address, from Settings &gt; Wi-Fi or Ethernet on the phone</label>
+    <input id="new-ip" autocomplete="off" inputmode="decimal" placeholder="10.0.100.137" required>
+  </form>
+  <div id="new-progress" role="status" hidden><p id="new-message"></p><progress aria-label="Adding the phone"></progress></div>
+  <div id="new-done" hidden><p id="new-result"></p>
+    <ol id="new-steps"><li>On the phone, open Settings &gt; Privacy &amp; Security &gt; Developer Mode, and turn it on. The phone restarts.</li>
+    <li>Unlock it, and confirm Developer Mode when it asks.</li><li>Here in the dashboard, use Mount developer image.</li></ol></div>
+  <p id="new-error" class="problem" role="alert" hidden></p>
+  <div class="row"><button type="button" id="new-cancel">Cancel</button><button type="submit" form="new-form" id="new-go" class="main">Add phone</button></div>
+</dialog>
+<dialog id="big" aria-label="Screenshot">
+  <img alt="">
+  <div class="row"><button type="button" class="cancel">Close</button></div>
+</dialog>
+
+<script nonce="__NONCE__">
+"use strict";
+const $ = (s, root = document) => root.querySelector(s);
+const cards = new Map();
+let state = null, skew = 0, bigId = null;
+
+async function call(path, body) {
+  const options = { method: "POST", headers: { "X-Iphonectl": "1", "Content-Type": "application/json" } };
+  if (body) options.body = JSON.stringify(body);
+  const answer = await fetch(path, options);
+  if (!answer.ok) {
+    let text = `The dashboard answered with error ${answer.status}.`;
+    try { const j = await answer.json(); if (typeof j.detail === "string") text = j.detail; } catch {}
+    throw new Error(text);
+  }
+  return answer.json();
+}
+const phoneOf = id => state.phones.find(p => p.id === id);
+const url = (id, what) => `/api/phones/${encodeURIComponent(id)}/${what}`;
+function ago(at) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 + skew - at));
+  return s < 5 ? "just now" : s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : `${Math.round(s / 3600)} hours ago`;
+}
+function set(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+function makeCard(id) {
+  const card = $("#phone").content.firstElementChild.cloneNode(true);
+  $(".open", card).onclick = () => pick(id, "open");
+  $(".close", card).onclick = () => pick(id, "close");
+  $(".check", card).onclick = () => run(card, () => call(url(id, "check")));
+  $(".remove", card).onclick = () => { const p = phoneOf(id); confirmFirst({
+    title: `Remove ${p.name}?`, typeName: p.name, yes: "Remove phone",
+    text: "This ends its pairing with this PC. Nothing on the phone is erased. To use it again, you need to plug it in by USB and tap Trust.",
+    work: async () => { set($("#notice"), (await call(url(id, "remove"), { name: $("#typed").value.trim() })).message); $("#notice").hidden = false; },
+  }); };
+  $(".mount", card).onclick = () => confirmFirst({
+    title: "Mount developer image?",
+    text: `${phoneOf(id).name} needs it for screenshots and app control, usually after a restart. Unlock the phone first. Nothing on it is erased.`,
+    yes: "Mount developer image", work: () => call(url(id, "mount")),
+  });
+  $(".screen", card).onclick = () => { bigId = id; showBig(); $("#big").showModal(); };
+  return card;
+}
+async function run(card, work) {
+  card.dataset.error = "";
+  try { await work(); await load(); } catch (e) { card.dataset.error = e.message; draw(); }
+}
+function showBig() {
+  const p = phoneOf(bigId), img = $("#big img");
+  if (!p || !p.screenAt) return;
+  const src = url(p.id, "screen") + "?v=" + p.screenAt;
+  if (img.getAttribute("src") !== src) { img.src = src; img.alt = `Screen of ${p.name}`; }
+}
+
+function drawPhone(p, card) {
+  const offline = "connection" in p.problems;
+  card.classList.toggle("old", offline || p.needsMount || "screenshot" in p.problems);
+  set($("h2", card), p.name);
+  const net = p.network && p.network.kind ? `, ${p.network.kind}${p.network.ssid ? ` (${p.network.ssid})` : ""}` : "";
+  set($(".where", card), `${p.ip}${net}, iOS ${p.ios}`);
+
+  const img = $(".screen img", card), hint = $(".screen span", card);
+  img.hidden = !p.screenAt; hint.hidden = !!p.screenAt; $(".screen", card).disabled = !p.screenAt;
+  $(".screen", card).setAttribute("aria-label", p.screenAt ? `Enlarge the screen of ${p.name}` : `No screenshot of ${p.name}`);
+  set(hint, p.checkedAt ? "No screenshot" : "Waiting for the first screenshot");
+  if (p.screenAt) { const src = url(p.id, "screen") + "?v=" + p.screenAt; if (img.getAttribute("src") !== src) img.src = src; }
+
+  let now, bundle = "";
+  if (offline) now = "Not reachable";
+  else if (!p.checkedAt) now = "Checking for the first time";
+  else if (p.front === null) now = "App on screen unknown";
+  else if (!p.front.length) now = "No app open (home screen or locked)";
+  else { now = p.front.map(a => a.title).join(", "); bundle = p.front.map(a => a.bundle).filter(b => b !== now).join(", "); }
+  set($(".now", card), now); set($(".bundle", card), bundle);
+
+  const b = p.battery, h = p.health, meter = $("meter", card);
+  meter.hidden = !b; if (b) meter.value = b.level;
+  const low = !!b && b.level < 20 && b.state !== "charging";
+  $(".battery", card).classList.toggle("low", low);
+  set($(".battery", card), b ? `${b.level}%, ${b.state}` : "Battery unknown");
+  set($(".health", card), h ? [h.percent != null && `Health ${h.percent}%`, h.cycles != null && `${h.cycles} cycles`, h.celsius != null && `${h.celsius} °C`].filter(Boolean).join(", ") : "");
+
+  const age = [];
+  if (p.checking) age.push("Checking now.");
+  if (p.screenAt) age.push(`Screenshot from ${ago(p.screenAt)}.`);
+  if (offline && p.reachedAt) age.push(`Last reached ${ago(p.reachedAt)}.`);
+  set($(".age", card), age.join(" "));
+
+  const problems = [];
+  if (card.dataset.error) problems.push(card.dataset.error);
+  if (p.needsMount) problems.push("The developer image is not mounted. This happens after a restart. Unlock the phone, then mount it.");
+  if (offline) problems.push(`${p.problems.connection}. Check that the phone is awake, on the network and still at ${p.ip}.`);
+  else for (const [what, why] of Object.entries(p.problems)) problems.push(`Could not read the ${what}: ${why}`);
+  set($(".problem", card), problems.join(" ")); $(".problem", card).hidden = !problems.length;
+
+  $(".mount", card).hidden = !p.needsMount;
+  const canControl = !offline && !p.needsMount;
+  $(".open", card).disabled = !canControl || !(p.installed.user.length + p.installed.system.length);
+  $(".close", card).disabled = !canControl || !p.running.length;
+  $(".check", card).disabled = p.checking;
+}
+
+function draw() {
+  if (!state) return;
+  const root = $("#phones");
+  for (const [id, card] of cards) if (!phoneOf(id)) { card.remove(); cards.delete(id); }
+  for (const p of state.phones) {
+    if (!cards.has(p.id)) { const card = makeCard(p.id); cards.set(p.id, card); root.append(card); }
+    drawPhone(p, cards.get(p.id));
+  }
+  let empty = $("#empty");
+  if (!state.phones.length && !empty) {
+    empty = document.createElement("div"); empty.id = "empty";
+    const a = document.createElement("p"), b = document.createElement("p"), c = document.createElement("code");
+    a.textContent = "No phones saved yet. Use Add phone, or run this on the PC with the phone on USB:";
+    c.textContent = "iphonectl add phone1 <phone-ip>"; b.append(c); empty.append(a, b); root.append(empty);
+  } else if (state.phones.length && empty) empty.remove();
+  drawAdding();
+
+  const bad = state.phones.filter(p => p.needsMount || Object.keys(p.problems).length).length, n = state.phones.length;
+  set($("#summary"), `${n} ${n === 1 ? "phone" : "phones"}, ${bad ? `${bad} with a problem` : "no problems"}. Checked every ${state.every === 60 ? "minute" : state.every + " seconds"}.`);
+  $("#all").disabled = !n || state.phones.every(p => p.checking);
+  if ($("#big").open) showBig();
+}
+
+async function load() {
+  try {
+    const answer = await fetch("/api/state");
+    if (answer.status === 403) throw new Error("This tab is no longer signed in. Open the link that iphonectl dashboard printed.");
+    if (!answer.ok) throw new Error(`The dashboard answered with error ${answer.status}.`);
+    state = await answer.json(); skew = state.now - Date.now() / 1000;
+    $("#lost").hidden = true; draw();
+  } catch (e) {
+    set($("#lost"), e instanceof TypeError ? "The dashboard has stopped, so what you see is old. Run iphonectl dashboard again." : e.message);
+    $("#lost").hidden = false;
+  }
+}
+
+function pick(id, what) {
+  const p = phoneOf(id), dialog = $("#pick"), find = $("#find");
+  const front = new Set((p.front || []).map(a => a.bundle));
+  // For closing, the app on screen comes first. For opening, your own apps do.
+  const all = what === "open" ? [...p.installed.user, ...p.installed.system]
+    : [...p.running].sort((a, b) => front.has(b.bundle) - front.has(a.bundle));
+  set($("#pick-title"), what === "open" ? `Open an app on ${p.name}` : `Close an app on ${p.name}`);
+  const fill = () => {
+    const q = find.value.trim().toLowerCase();
+    const items = all.filter(a => (a.title + " " + a.bundle).toLowerCase().includes(q)).map(a => {
+      const li = document.createElement("li"), button = document.createElement("button"), small = document.createElement("small");
+      button.type = "button"; button.textContent = a.title;
+      small.textContent = a.bundle + (what === "close" && front.has(a.bundle) ? " (on screen)" : ""); button.append(small);
+      button.onclick = () => {
+        dialog.close();
+        confirmFirst({
+          title: what === "open" ? `Open ${a.title}?` : `Close ${a.title}?`,
+          text: what === "open" ? `It will appear on the screen of ${p.name}, in front of any other app.`
+            : `It will be stopped at once on ${p.name}. Anything unsaved in it may be lost.`,
+          yes: what === "open" ? "Open app" : "Close app", work: () => call(url(id, what), { bundle: a.bundle }),
+        });
+      };
+      li.append(button); return li;
+    });
+    if (!items.length) { const li = document.createElement("li"); li.className = "none"; li.textContent = "No app matches."; items.push(li); }
+    $("#choices").replaceChildren(...items);
+  };
+  find.value = ""; find.oninput = fill; fill(); dialog.showModal(); find.focus();
+}
+
+function confirmFirst({ title, text, yes, work, typeName }) {
+  const dialog = $("#confirm"), button = $("#yes"), error = $("#confirm-error"), cancel = $(".cancel", dialog);
+  set($("#confirm-title"), title); set($("#confirm-text"), text); set(button, yes);
+  const typed = $("#typed"), matches = () => !typeName || typed.value.trim() === typeName;
+  typed.value = ""; typed.hidden = $("#typed-label").hidden = !typeName;
+  typed.oninput = () => { button.disabled = !matches(); };
+  typed.onkeydown = e => { if (e.key === "Enter" && !button.disabled) button.click(); };
+  button.classList.toggle("danger", !!typeName);
+  error.hidden = true; button.disabled = !matches();
+  button.onclick = async () => {
+    button.disabled = true; error.hidden = true; set(button, "Working");
+    try { await work(); dialog.close(); load(); }
+    catch (e) { set(error, e.message); error.hidden = false; button.disabled = false; set(button, yes); }
+  };
+  dialog.showModal(); (typeName ? typed : cancel).focus();
+}
+// Adding a phone: the form, then its progress, then the result.
+let watching = false;
+function drawAdding() {
+  if (!watching) return;
+  const a = state.adding, show = (id, on) => { $(id).hidden = !on; };
+  if (!a) return;
+  const running = !a.error && !a.result;
+  show("#new-form", !!a.error); show("#new-progress", running); show("#new-done", !!a.result); show("#new-go", !!a.error);
+  set($("#new-message"), a.message + (/[.]$/.test(a.message) ? "" : "."));
+  show("#new-error", !!a.error); if (a.error) set($("#new-error"), a.error);
+  show("#new-steps", a.result === "developer-mode-off");
+  if (a.result) set($("#new-result"), {
+    "done": `${a.name} was added. You can unplug the USB cable now.`,
+    "developer-mode-off": `${a.name} was added, but its Developer Mode is off, so screenshots and app control do not work yet.`,
+    "not-mounted": `${a.name} was added, but the developer image was not mounted: ${a.message}. Unlock the phone and use Mount developer image.`,
+  }[a.result]);
+  set($("#new-cancel"), a.result ? "Close" : "Cancel");
+  if (!running) watching = false;
+}
+$("#add").onclick = () => {
+  for (const id of ["#new-progress", "#new-done", "#new-error"]) $(id).hidden = true;
+  $("#new-form").hidden = $("#new-go").hidden = false; $("#new-go").disabled = false; $("#new-form").reset(); set($("#new-cancel"), "Cancel");
+  const busy = state && state.adding && !state.adding.error && !state.adding.result;
+  $("#new").showModal(); if (busy) { watching = true; drawAdding(); } else $("#new-name").focus();
+};
+$("#new-form").onsubmit = async e => {
+  e.preventDefault(); $("#new-go").disabled = true; $("#new-error").hidden = true;
+  try {
+    await call("/api/add", { name: $("#new-name").value, ip: $("#new-ip").value });
+    watching = true; await load();
+  } catch (x) { set($("#new-error"), x.message); $("#new-error").hidden = false; }
+  $("#new-go").disabled = false;
+};
+$("#new-cancel").onclick = async () => {
+  if (watching) { watching = false; try { await call("/api/add/cancel"); } catch {} load(); }
+  $("#new").close();
+};
+$("#new").oncancel = e => { if (watching) e.preventDefault(); }; // Escape must not hide a running step
+for (const b of document.querySelectorAll("dialog .cancel")) b.onclick = () => b.closest("dialog").close();
+$("#all").onclick = async () => { try { await call("/api/check"); } catch {} load(); };
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>

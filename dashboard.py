@@ -1,0 +1,329 @@
+"""The browser dashboard of iphonectl. Called by iphonectl-main.ps1.
+
+It listens on this PC only (127.0.0.1) and needs the key in the link that it prints. Every phone is
+checked once a minute. Screenshots are kept in memory only: a new one replaces the previous one, and
+none is written to disk.
+"""
+
+import argparse
+import asyncio
+import csv
+import hmac
+import logging
+import os
+import secrets
+import socket
+import sys
+import threading
+import time
+import warnings
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from pydantic import BaseModel
+
+import device
+import remove as removal
+from adding import Adding
+from device import explain
+from phone import CHECK_EVERY, make_phone
+
+HERE = Path(__file__).resolve().parent
+CONF = Path.home() / ".iphonectl"
+COOKIE = "iphonectl_key"
+
+phones = {}
+adding = None  # the phone being added, or the last one that was
+adding_task = None
+checks = {}  # running checks, by phone
+
+
+def start_check(phone):
+    if phone.udid not in checks or checks[phone.udid].done():
+        checks[phone.udid] = asyncio.create_task(phone.check())
+
+
+def read_phones():
+    """Follow the saved phone list, so that added and removed phones show up without a restart."""
+    try:
+        with open(CONF / "phones.csv", encoding="utf-8-sig", newline="") as f:
+            rows = {row["Udid"]: row for row in csv.DictReader(f) if row.get("Udid")}
+    except FileNotFoundError:
+        rows = {}
+    for udid, phone in list(phones.items()):
+        row = rows.get(udid)
+        if row is None or device.needs_tunnel(row["Ios"]) != device.needs_tunnel(phone.ios):
+            phones.pop(udid).stop()
+    for udid, row in rows.items():
+        if udid in phones:
+            phones[udid].update(row)
+        else:
+            phones[udid] = make_phone(row)
+
+
+async def every_minute():
+    while True:
+        try:
+            read_phones()
+            for phone in phones.values():
+                if time.monotonic() >= phone.next_check:
+                    start_check(phone)
+        except Exception as e:  # for example while the list is being rewritten
+            print(f"warning: {explain(e)}", file=sys.stderr)
+        await asyncio.sleep(1)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    timer = asyncio.create_task(every_minute())
+    yield
+    timer.cancel()
+    for task in checks.values():
+        task.cancel()
+    for phone in phones.values():
+        phone.stop()
+    if adding_task:
+        adding_task.cancel()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+KEY = ""
+
+
+@app.middleware("http")
+async def only_with_key(request: Request, call_next):
+    given = request.query_params.get("key")
+    if request.url.path == "/" and given is not None and hmac.compare_digest(given.encode(), KEY.encode()):
+        # Move the key from the address bar into a cookie that other sites cannot use.
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(COOKIE, KEY, max_age=365 * 86400, httponly=True, samesite="strict")
+        return response
+    if not hmac.compare_digest(request.cookies.get(COOKIE, "").encode(), KEY.encode()):
+        return HTMLResponse("Open the dashboard with the full link that <code>iphonectl dashboard</code> printed.", 403)
+    # Other pages cannot send this header, so they cannot trigger an action.
+    if request.method != "GET" and request.headers.get("x-iphonectl") != "1":
+        return Response("missing header", 403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/")
+async def page():
+    nonce = secrets.token_urlsafe(16)
+    html = (HERE / "dashboard.html").read_text(encoding="utf-8").replace("__NONCE__", nonce)
+    policy = (
+        f"default-src 'none'; img-src 'self' data:; connect-src 'self'; style-src 'nonce-{nonce}'; "
+        f"script-src 'nonce-{nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    )
+    return HTMLResponse(html, headers={"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/api/state")
+async def state():
+    return {"now": time.time(), "every": CHECK_EVERY, "phones": [p.state() for p in phones.values()],
+            "adding": adding and adding.state()}
+
+
+def find(udid):
+    if udid not in phones:
+        raise HTTPException(404, "This phone is no longer in the list.")
+    return phones[udid]
+
+
+@app.get("/api/phones/{udid}/screen")
+async def screen(udid: str):
+    data = find(udid).screen
+    if data is None:
+        raise HTTPException(404, "No screenshot yet.")
+    return Response(data, media_type="image/png")
+
+
+@app.post("/api/check")
+async def check_all():
+    for phone in phones.values():
+        start_check(phone)
+    return {"ok": True}
+
+
+@app.post("/api/phones/{udid}/check")
+async def check_one(udid: str):
+    start_check(find(udid))
+    return {"ok": True}
+
+
+class AppChoice(BaseModel):
+    bundle: str
+
+
+async def act(phone, work, limit=150):
+    try:
+        await asyncio.wait_for(work, limit)
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "The phone took too long to answer. Check its screen before trying again.")
+    except Exception as e:
+        raise HTTPException(502, explain(e))
+    await asyncio.sleep(1.5)  # let the phone finish its animation before the new screenshot
+    start_check(phone)
+    return {"ok": True}
+
+
+@app.post("/api/phones/{udid}/open")
+async def open_app(udid: str, choice: AppChoice):
+    phone = find(udid)
+    return await act(phone, phone.open(choice.bundle))
+
+
+@app.post("/api/phones/{udid}/close")
+async def close_app(udid: str, choice: AppChoice):
+    phone = find(udid)
+    return await act(phone, phone.close(choice.bundle))
+
+
+@app.post("/api/phones/{udid}/mount")
+async def mount_image(udid: str):
+    phone = find(udid)
+    return await act(phone, phone.mount(), 600)  # the first time, the image is downloaded
+
+
+class NewPhone(BaseModel):
+    name: str
+    ip: str
+
+
+@app.post("/api/add")
+async def add_phone(new: NewPhone):
+    global adding, adding_task
+    if adding_task and not adding_task.done():
+        raise HTTPException(409, f"{adding.name} is being added. Finish or cancel that first.")
+    try:
+        adding = Adding(new.name, new.ip)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    async def add_and_check():
+        await adding.run()
+        read_phones()
+        if adding.udid in phones and adding.result:
+            phones[adding.udid].next_check = 0  # show it right away
+
+    adding_task = asyncio.create_task(add_and_check())
+    return {"ok": True}
+
+
+@app.post("/api/add/cancel")
+async def cancel_add():
+    if adding_task and not adding_task.done():
+        adding_task.cancel()
+        await asyncio.wait({adding_task})
+        read_phones()
+    return {"ok": True}
+
+
+class NameTyped(BaseModel):
+    name: str
+
+
+@app.post("/api/phones/{udid}/remove")
+async def remove_phone(udid: str, typed: NameTyped):
+    phone = find(udid)
+    if typed.name != phone.name:
+        raise HTTPException(400, "The name does not match, so nothing was removed.")
+    if udid in checks:
+        checks[udid].cancel()
+    phone.stop()
+    try:
+        message = await removal.remove(phone.name)
+    except Exception as e:
+        raise HTTPException(502, explain(e))
+    read_phones()
+    return {"message": message}
+
+
+def load_key():
+    """The same key every time, so that a bookmark or an open tab keeps working."""
+    file = CONF / "dashboard-key.txt"
+    if file.exists() and len(file.read_text().strip()) >= 32:
+        return file.read_text().strip()
+    CONF.mkdir(exist_ok=True)
+    key = secrets.token_urlsafe(32)
+    file.write_text(key)
+    return key
+
+
+def follow_parent():
+    """End when the PowerShell that started this process ends, even if it was killed."""
+    parent = os.environ.get("IPHONECTL_PARENT", "")
+    if not parent.isdigit():
+        return
+
+    def wait_windows():
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        handle = kernel.OpenProcess(0x00100000, False, int(parent))  # SYNCHRONIZE
+        if handle and kernel.WaitForSingleObject(handle, 0xFFFFFFFF) == 0:
+            os._exit(0)  # the helpers notice and end too
+
+    def wait_other():
+        while True:
+            try:
+                os.kill(int(parent), 0)
+            except OSError:
+                os._exit(0)
+            time.sleep(1)
+
+    threading.Thread(target=wait_windows if sys.platform == "win32" else wait_other, daemon=True).start()
+
+
+def main():
+    global KEY
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8377)
+    parser.add_argument("--no-browser", action="store_true")
+    options = parser.parse_args()
+
+    logging.basicConfig(level=logging.ERROR)
+    if sys.platform == "win32":  # the same event loop that pymobiledevice3 itself uses on Windows
+        warnings.simplefilter("ignore", category=DeprecationWarning)
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    listener = socket.socket()
+    if sys.platform == "win32":
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", options.port))
+    except OSError:
+        print(f"error: port {options.port} is in use. Is the dashboard already running? "
+              f"Otherwise choose another one: iphonectl dashboard {options.port + 1}", file=sys.stderr)
+        return 1
+
+    follow_parent()
+    KEY = load_key()
+    link = f"http://127.0.0.1:{options.port}/?key={KEY}"
+    print(f"Dashboard: {link}\nThe link gives control of your phones, so keep it private.\nPress Ctrl+C to stop.", flush=True)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, timeout_graceful_shutdown=3))
+
+    async def serve():
+        if not options.no_browser:
+            asyncio.get_running_loop().call_later(1, webbrowser.open, link)
+        await server.serve(sockets=[listener])
+
+    try:
+        asyncio.run(serve())
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

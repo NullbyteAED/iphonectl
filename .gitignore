@@ -1,0 +1,11 @@
+# Created on each PC by setup.cmd
+venv/
+__pycache__/
+sleep-before-setup.txt
+script-policy-changed.txt
+
+# Screenshots, phone lists and pairing files never belong in the repository
+*.png
+phones.csv*
+*.plist
+dashboard-key.txt

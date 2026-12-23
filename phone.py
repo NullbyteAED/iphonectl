@@ -1,0 +1,291 @@
+"""One phone as the dashboard sees it: its latest readings, and the actions on it.
+
+Phone talks to the phone from this process. HelperPhone does the same through a helper process, for iOS
+versions that need a tunnel, because a process can hold only one tunnel.
+"""
+
+import asyncio
+import base64
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import appstate
+import device
+import network
+from device import explain
+from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
+from pymobiledevice3.services.diagnostics import DiagnosticsService
+from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+
+CHECK_EVERY = 60  # seconds
+APPS_EVERY = 600  # the list of installed apps changes rarely and is slow to read
+
+
+class Phone:
+    slots = asyncio.Semaphore(6)  # how many phones are contacted at the same time
+    limit = 150  # seconds for one check
+
+    def __init__(self, row):
+        self.lock = asyncio.Lock()  # one conversation with the phone at a time
+        self.udid = row["Udid"]
+        self.update(row)
+        self.info = {}  # installed apps, as the phone describes them
+        self.info_at = 0.0
+        self.screen = None
+        self.screen_at = self.checked_at = self.reached_at = None
+        self.next_check = 0.0
+        self.battery = self.health = self.front = self.network = None
+        self.network_key = None  # when and for which address the network was read
+        self.running = []
+        self.problems = {}  # what could not be read, and why
+        self.needs_mount = False
+        self.checking = False
+
+    def stop(self):
+        pass  # nothing is left running between checks
+
+    def update(self, row):
+        self.name, self.ip, self.ios = row["Name"], row["Ip"], row["Ios"]
+
+    @asynccontextmanager
+    async def connect(self):
+        async with device.session(self.ip, self.udid) as lockdown:
+            yield lockdown
+
+    def title(self, bundle):
+        info = self.info.get(bundle, {})
+        return str(info.get("CFBundleDisplayName") or info.get("CFBundleName") or bundle)
+
+    def app(self, bundle):
+        return {"bundle": bundle, "title": self.title(bundle)}
+
+    async def check(self):
+        async with self.lock, self.slots:
+            self.checking = True
+            self.problems = {}
+            try:
+                await device.contained(self._check(), self.limit)
+            except Exception as e:
+                self.problems["connection"] = explain(e)
+            finally:
+                self.checking = False
+                self.checked_at = time.time()
+                self.next_check = time.monotonic() + CHECK_EVERY
+
+    async def _check(self):
+        async with self.connect() as lockdown:
+            self.reached_at = time.time()
+            await self._part("battery", self._read_battery(lockdown))
+            await self._part("battery health", self._read_health(lockdown))
+            if not self.info or time.monotonic() - self.info_at > APPS_EVERY:
+                await self._part("app list", self._read_installed(lockdown))
+            self.needs_mount = False
+            await self._part("screen and apps", self._read_developer(lockdown))
+
+    async def _read_developer(self, lockdown):
+        self.front, self.running = None, []
+        async with device.developer(lockdown) as services:
+            try:
+                async with DvtProvider(services) as dvt:
+                    await self._part("screenshot", self._read_screen(services, dvt))
+                    await self._part("app on screen", self._read_apps(services, dvt))
+                    await self._read_network(lockdown, dvt)
+            except (InvalidServiceError, StartServiceError):
+                self.needs_mount = True
+
+    async def _part(self, what, work):
+        """One failing reading must not hide the others."""
+        try:
+            await device.contained(work)
+        except Exception as e:
+            self.problems[what] = explain(e)
+
+    async def _read_battery(self, lockdown):
+        self.battery = None
+        b = await lockdown.get_value("com.apple.mobile.battery") or {}
+        if "BatteryCurrentCapacity" not in b:
+            raise ValueError("the phone sent no battery data")
+        self.battery = {"level": int(b["BatteryCurrentCapacity"]), "state": appstate.battery_state(b)}
+
+    async def _read_health(self, lockdown):
+        self.health = None
+        async with DiagnosticsService(lockdown) as service:
+            raw = await service.get_battery() or {}
+        fields = {**(raw.get("BatteryData") or {}), **raw}  # iOS versions differ in where they put these
+        design = fields.get("DesignCapacity")
+        # MaxCapacity is a percentage on newer iOS versions, so use only fields that are in mAh.
+        names = ("NominalChargeCapacity", "AppleRawMaxCapacity", "FullChargeCapacity")
+        full = next((fields[n] for n in names if fields.get(n)), None)
+        self.health = {
+            "percent": min(100, round(100 * full / design)) if full and design else None,
+            "cycles": raw.get("CycleCount"),
+            "celsius": round(raw["Temperature"] / 100, 1) if raw.get("Temperature") else None,
+        }
+
+    async def _read_installed(self, lockdown):
+        apps = await appstate.installed_apps(lockdown)
+        keep = ("Path", "CFBundleDisplayName", "CFBundleName", "ApplicationType", "SBAppTags")
+        self.info = {bundle: {k: info.get(k) for k in keep} for bundle, info in apps.items()}
+        self.info_at = time.monotonic()
+
+    async def _read_screen(self, services, dvt):
+        self.screen = await device.take_screenshot(services, dvt)
+        self.screen_at = time.time()
+
+    async def _read_network(self, lockdown, dvt):
+        if self.network_key and self.network_key[0] == self.ip and time.monotonic() - self.network_key[1] < APPS_EVERY:
+            return
+        self.network = None
+        try:
+            self.network = await device.contained(network.read(lockdown, dvt, self.ip), 40)
+        except Exception:
+            pass  # nice to know, but not a problem worth a red message
+        if self.network and self.network["kind"]:
+            self.network_key = (self.ip, time.monotonic())
+
+    async def _read_apps(self, services, dvt):
+        apps, marked = await appstate.running_apps(services, dvt, self.info or None)
+        self.running = sorted(set(apps.values()), key=lambda a: self.title(a).lower())
+        front = await appstate.front_apps(dvt, apps, marked, self.info)
+        self.front = [apps[pid] for pid in front]
+
+    async def open(self, bundle):
+        async with self.lock, self.connect() as lockdown:
+            if bundle not in self.info:  # not read yet, or installed since then
+                await self._read_installed(lockdown)
+            if bundle not in self.info:
+                raise ValueError(f"{bundle} is not installed on this phone")
+            await appstate.open_app(lockdown, bundle)
+
+    async def close(self, bundle):
+        async with self.lock, self.connect() as lockdown:
+            if not await appstate.close_app(lockdown, bundle, self.info or None):
+                raise ValueError(f"{self.title(bundle)} is not running")
+
+    async def mount(self):
+        async with self.lock, self.connect() as lockdown:
+            await device.mount(lockdown)
+
+    def state(self):
+        user = [b for b, i in self.info.items() if i.get("ApplicationType") == "User"]
+        system = [b for b in self.info if b not in user]
+        order = lambda bundles: sorted((self.app(b) for b in bundles), key=lambda a: a["title"].lower())
+        return {
+            "id": self.udid, "name": self.name, "ip": self.ip, "ios": self.ios,
+            "checking": self.checking, "checkedAt": self.checked_at, "reachedAt": self.reached_at,
+            "screenAt": self.screen_at, "battery": self.battery, "health": self.health,
+            "front": None if self.front is None else [self.app(b) for b in self.front],
+            "running": [self.app(b) for b in self.running],
+            "installed": {"user": order(user), "system": order(system)},
+            "network": self.network, "needsMount": self.needs_mount, "problems": self.problems,
+        }
+
+
+class HelperPhone(Phone):
+    """The helper runs helper.py. It ends by itself when its input closes, which happens as soon as this
+    process ends for any reason, so no helper outlives the dashboard."""
+
+    limit = 170  # more than the helper allows itself, so that it can report the problem
+    # What a check in the helper sends back. The screenshot travels separately.
+    READINGS = ("battery", "health", "front", "running", "info", "needs_mount", "reached_at", "screen_at", "network")
+
+    def __init__(self, row):
+        super().__init__(row)
+        self.process = None
+        self.answers = {}
+        self.last_id = 0
+
+    def _start(self):
+        self.process = subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve().parent / "helper.py"), self.udid],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "PYTHONUTF8": "1"},
+        )
+        loop = asyncio.get_running_loop()
+        threading.Thread(target=self._listen, args=(self.process, loop), daemon=True).start()
+
+    def _listen(self, process, loop):
+        """Runs in a thread, because asyncio cannot watch processes with the event loop used on Windows."""
+        try:
+            for line in process.stdout:
+                loop.call_soon_threadsafe(self._answer, json.loads(line))
+            loop.call_soon_threadsafe(self._ended, process)
+        except (RuntimeError, ValueError):
+            pass  # the dashboard is closing
+
+    def _answer(self, message):
+        waiting = self.answers.pop(message["id"], None)
+        if waiting and not waiting.done():
+            waiting.set_result(message)
+
+    def _ended(self, process):
+        if process is self.process:
+            self.process = None
+            for waiting in self.answers.values():
+                if not waiting.done():
+                    waiting.set_exception(RuntimeError("the helper process stopped. It restarts at the next check"))
+            self.answers.clear()
+
+    async def _ask(self, what, bundle=None):
+        if self.process is None or self.process.poll() is not None:
+            self._start()
+        self.last_id += 1
+        waiting = self.answers[self.last_id] = asyncio.get_running_loop().create_future()
+        row = {"Name": self.name, "Ip": self.ip, "Ios": self.ios, "Udid": self.udid}
+        request = {"id": self.last_id, "do": what, "bundle": bundle, "row": row}
+        try:
+            self.process.stdin.write(json.dumps(request).encode() + b"\n")
+            self.process.stdin.flush()
+            answer = await waiting
+        except OSError as e:
+            self.stop()
+            raise RuntimeError("the helper process stopped. It restarts at the next check") from e
+        except asyncio.CancelledError:
+            self.stop()  # it did not answer in time, so start a fresh one next time
+            raise
+        if answer["error"]:
+            raise RuntimeError(answer["error"])
+        return answer
+
+    async def _check(self):
+        answer = await self._ask("check")
+        for name in self.READINGS:
+            setattr(self, name, answer["readings"][name])
+        self.problems = answer["readings"]["problems"]
+        if answer["screen"]:
+            self.screen = base64.b64decode(answer["screen"])
+        if self.needs_mount:
+            # Seen on iOS 27: a helper that started before the image was mounted kept reporting it as missing,
+            # while new processes saw it. So the next check gets a new helper.
+            self.stop()
+
+    async def open(self, bundle):
+        async with self.lock:
+            await self._ask("open", bundle)
+
+    async def close(self, bundle):
+        async with self.lock:
+            await self._ask("close", bundle)
+
+    async def mount(self):
+        async with self.lock:
+            await self._ask("mount")
+            self.stop()  # for the same reason as in _check
+
+    def stop(self):
+        process, self.process = self.process, None
+        if process is not None:
+            process.kill()
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+
+
+def make_phone(row):
+    return (HelperPhone if device.needs_tunnel(row["Ios"]) else Phone)(row)

@@ -1,0 +1,6 @@
+# Windows runs the scripts, so they need Windows line endings
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.txt text eol=crlf
+*.py text eol=lf
+*.html text eol=lf
