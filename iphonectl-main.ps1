@@ -20,6 +20,8 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl tap   <name> <x> <y>     tap: 50 50 is the middle, 0 0 the top left, 100 100 the bottom right
   iphonectl swipe <name> <x> <y> <x2> <y2>   swipe between two points, in the same percentages
   iphonectl type  <name> "<text>"    type into the text field that is selected on the phone
+  iphonectl home  <name>             go to the home screen
+  iphonectl recent <name>            show the open apps
   iphonectl udids [file.txt]         save the phones as a list that Apple's device registration accepts
   iphonectl signing [request|file]   set up signing for install-wda, one time (see README.txt)
   iphonectl install-wda <name>       iOS 15 and 16: install WebDriverAgent, which tap, swipe and type need
@@ -234,6 +236,11 @@ The phone is saved, but Developer Mode is off. On the phone:"
         Need ($Name -and $points.Count -eq $(if ($Command -eq 'tap') { 2 } else { 4 }))
         $p = Get-Phone $Name
         Invoke-Helper (@($Command.ToLower(), $p.Ip, $p.Udid) + $points) 'touch.py'
+    }
+    { $_ -in 'home', 'recent' } {
+        Need ([bool]$Name)
+        $p = Get-Phone $Name
+        Invoke-Helper @($Command.ToLower(), $p.Ip, $p.Udid) 'touch.py'
     }
     'type' {
         Need ($Name -and $Value)

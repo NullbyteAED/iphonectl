@@ -77,8 +77,12 @@ dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
 #big button { border-color: #71858f; }
 #big button:hover:not(:disabled), #big button[aria-pressed="true"] { color: #fff; border-color: #7cc7de; }
 #big.control img { cursor: crosshair; touch-action: none; user-select: none; outline: 3px solid #7cc7de; }
-#big.control.busy img { cursor: progress; opacity: .75; }
-#big.control img { max-height: calc(100dvh - 210px); }
+#stage { position: relative; width: fit-content; margin: 0 auto; }
+#dot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: rgb(124 199 222 / .6); pointer-events: none; }
+#dot.sent { opacity: .5; }
+#big.control img { max-height: calc(100dvh - 255px); }
+#rate { margin: 6px 0 0; font-size: 13px; color: #a7b8c0; min-height: 1.4em; }
+#big:not(.control) #rate { display: none; }
 #touch-note { margin: 10px 0 0; max-width: 46ch; font-size: 14px; }
 #touch-note.failed { color: #ff9d94; }
 #typing { display: flex; gap: 8px; margin-top: 10px; }
@@ -149,9 +153,11 @@ dialog p { margin: 0 0 14px; overflow-wrap: anywhere; }
   <div class="row"><button type="button" id="new-cancel">Cancel</button><button type="submit" form="new-form" id="new-go" class="main">Add phone</button></div>
 </dialog>
 <dialog id="big" aria-label="Screenshot">
-  <img alt="" draggable="false">
+  <div id="stage"><img alt="" draggable="false"><span id="dot" hidden></span></div>
+  <p id="rate"></p>
   <p id="touch-note" role="status" hidden></p>
   <form id="typing" hidden><input id="typing-text" aria-label="Text to type on the phone" placeholder="Text for the selected field" autocomplete="off" maxlength="2000"><button type="submit">Type</button></form>
+  <div class="row" id="keys" hidden><button type="button" id="go-home">Home</button><button type="button" id="go-recent">Open apps</button></div>
   <div class="row"><button type="button" id="control" aria-pressed="false">Control phone</button><button type="button" class="cancel">Close</button></div>
 </dialog>
 
@@ -204,52 +210,94 @@ async function run(card, work) {
 }
 function showBig() {
   const p = phoneOf(bigId), img = $("#big img");
-  if (!p || !p.screenAt) return;
+  if (!p || !p.screenAt || $("#big").classList.contains("control")) return;
   const src = url(p.id, "screen") + "?v=" + p.screenAt;
   if (img.getAttribute("src") !== src) { img.src = src; img.alt = `Screen of ${p.name}`; }
 }
 
-// Controlling a phone from its enlarged screenshot: a click taps, a drag swipes.
-let from = null, touching = false;
-const TOUCH_HELP = "Click to tap, or drag to swipe. The picture is a photo, not live video: it changes after each action.";
+// Controlling a phone: pictures keep coming, and what the mouse does on them is repeated on the phone at the same speed.
+let finger = null, waiting = 0, turn = Promise.resolve(), liveRun = 0;
+const TOUCH_HELP = "Click, hold or drag as with a finger. Start a drag at the very edge for system gestures.";
 function note(text, failed) { set($("#touch-note"), text); $("#touch-note").classList.toggle("failed", !!failed); }
+const controlling = () => $("#big").classList.contains("control");
 function control(on) {
   $("#big").classList.toggle("control", on); $("#control").setAttribute("aria-pressed", on);
   set($("#control"), on ? "Stop controlling" : "Control phone");
-  $("#touch-note").hidden = $("#typing").hidden = !on; from = null;
-  if (on) { const p = phoneOf(bigId); note(`${p && p.screenAt ? `This screenshot is from ${ago(p.screenAt)}. ` : ""}${TOUCH_HELP}`); }
+  $("#touch-note").hidden = $("#typing").hidden = $("#keys").hidden = !on; finger = null; $("#dot").hidden = true; liveRun++;
+  if (on) { note("Connecting to the phone."); pictures(bigId, liveRun); } else if (state) showBig();
+}
+async function pictures(id, run) {
+  const img = $("#big img"), current = () => run === liveRun && $("#big").open;
+  let after = 0, shown = null, connected = false, since = 0, count = 0;
+  while (current()) {
+    try {
+      const answer = await fetch(url(id, "live") + "?after=" + after);
+      if (!current()) break;
+      if (answer.status === 204) continue;
+      if (!answer.ok) throw new Error((await answer.json().catch(() => ({}))).detail || `The dashboard answered with error ${answer.status}.`);
+      after = Number(answer.headers.get("X-Screen-At"));
+      const next = URL.createObjectURL(await answer.blob());
+      if (!current()) { URL.revokeObjectURL(next); break; }
+      img.src = next; if (shown) URL.revokeObjectURL(shown); shown = next;
+      if (!connected) { connected = true; since = performance.now(); count = 0; note(TOUCH_HELP); }
+      count++; const seconds = (performance.now() - since) / 1000;
+      if (seconds > 3) { set($("#rate"), `${(count / seconds).toFixed(1)} pictures a second`); since = performance.now(); count = 0; }
+    } catch (e) {
+      if (!current()) break;
+      connected = false; note(e instanceof TypeError ? "The dashboard does not answer." : `${e.message}. Trying again.`, true);
+      await new Promise(done => setTimeout(done, 3000));
+    }
+  }
+  if (shown) URL.revokeObjectURL(shown);
 }
 function spot(e) {
   const box = $("#big img").getBoundingClientRect();
   const part = (at, start, size) => Math.round(Math.min(100, Math.max(0, 100 * (at - start) / size)) * 100) / 100;
   return [part(e.clientX, box.left, box.width), part(e.clientY, box.top, box.height)];
 }
-async function touch(action, doing) {
-  if (touching) return false;
-  const p = phoneOf(bigId); if (!p) return false;
-  touching = true; $("#big").classList.add("busy"); $("#typing button").disabled = true;
-  note(`${doing} on ${p.name}. The first time takes longer.`);
-  let worked = true;
-  try { await call(url(p.id, "touch"), action); note(TOUCH_HELP); await load(); }
-  catch (e) { worked = false; note(e.message, true); }
-  touching = false; $("#big").classList.remove("busy"); $("#typing button").disabled = false;
-  return worked;
+function showDot(x, y) { const dot = $("#dot"); dot.style.left = x + "%"; dot.style.top = y + "%"; dot.hidden = false; }
+function send(action) { // one after the other, in the order in which they were made
+  const id = bigId; waiting++; $("#dot").classList.add("sent");
+  const work = turn.then(() => call(url(id, "touch"), action));
+  turn = work.catch(() => {});
+  return work.then(() => { note(TOUCH_HELP); return true; }, e => { note(e.message, true); return false; })
+    .finally(() => { if (!--waiting && !finger) $("#dot").hidden = true; });
 }
-$("#control").onclick = () => control(!$("#big").classList.contains("control"));
-$("#big img").onpointerdown = e => {
-  if (!$("#big").classList.contains("control") || touching || e.button) return;
-  e.preventDefault(); from = [e.clientX, e.clientY, ...spot(e)]; e.target.setPointerCapture(e.pointerId);
-};
-$("#big img").onpointercancel = () => { from = null; };
-$("#big img").onpointerup = e => {
-  if (!from) return;
-  const [startX, startY, x, y] = from, [x2, y2] = spot(e); from = null;
-  if (Math.hypot(e.clientX - startX, e.clientY - startY) < 10) touch({ kind: "tap", x, y }, "Tapping");
-  else touch({ kind: "swipe", x, y, x2, y2 }, "Swiping");
-};
+$("#control").onclick = () => control(!controlling());
+$("#go-home").onclick = () => send({ kind: "home" });
+$("#go-recent").onclick = () => send({ kind: "recent" });
+$("#big").onclose = () => control(false);
+{
+  const img = $("#big img");
+  img.onpointerdown = e => {
+    if (!controlling() || e.button || finger) return;
+    e.preventDefault(); img.setPointerCapture(e.pointerId);
+    finger = { from: [e.clientX, e.clientY], start: e.timeStamp, moved: false, path: [[...spot(e), 0]] };
+    $("#dot").classList.remove("sent"); showDot(...finger.path[0]);
+  };
+  const follow = e => {
+    if (!finger) return;
+    // A trembling hand is still a tap, so nothing moves until the pointer has gone a few pixels.
+    finger.moved ||= Math.hypot(e.clientX - finger.from[0], e.clientY - finger.from[1]) >= 6;
+    const [x, y] = finger.moved ? spot(e) : finger.path[0], last = finger.path[finger.path.length - 1][2];
+    finger.path.push([x, y, Math.min(20000, Math.max(last, e.timeStamp - finger.start))]); showDot(x, y);
+  };
+  img.onpointermove = follow;
+  img.onpointercancel = () => { finger = null; $("#dot").hidden = true; };
+  img.onpointerup = e => {
+    if (!finger) return;
+    follow(e); let path = finger.path; const moved = finger.moved; finger = null;
+    if (!moved) path = [path[0], path[path.length - 1]];
+    else if (path.length > 1000) path = path.filter((_, n) => n % 4 === 0 || n === path.length - 1).slice(-1999);
+    send({ kind: "path", path });
+  };
+}
 $("#typing").onsubmit = async e => {
   e.preventDefault(); const text = $("#typing-text").value;
-  if (text && await touch({ kind: "type", text }, "Typing")) $("#typing-text").value = "";
+  if (!text) return;
+  $("#typing button").disabled = true;
+  if (await send({ kind: "type", text })) $("#typing-text").value = "";
+  $("#typing button").disabled = false;
 };
 
 function drawPhone(p, card) {

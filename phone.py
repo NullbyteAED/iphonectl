@@ -19,6 +19,7 @@ import appstate
 import device
 import network
 import touch
+from live import Live
 from device import explain
 from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
 from pymobiledevice3.services.diagnostics import DiagnosticsService
@@ -48,9 +49,13 @@ class Phone:
         self.needs_mount = False
         self.checking = False
         self.wda = None  # WebDriverAgent, once something was tapped on an older phone
+        self.live = None  # the open connection while somebody controls the phone
 
     def stop(self):
         """Lets go of what is left running between checks."""
+        if self.live:
+            self.live.task.cancel()
+            self.live = None
         if self.wda and self.wda.task:
             self.wda.task.cancel()
             self.wda.file.unlink(missing_ok=True)
@@ -72,6 +77,9 @@ class Phone:
         return {"bundle": bundle, "title": self.title(bundle)}
 
     async def check(self):
+        if self.live and self.live.active:  # it has the phone, and brings newer pictures than a check would
+            self.next_check = time.monotonic() + CHECK_EVERY / 6
+            return
         async with self.lock, self.slots:
             if self.wda and self.wda.task and time.monotonic() - self.wda.used > touch.IDLE:
                 await self.wda.stop()
@@ -164,6 +172,7 @@ class Phone:
         self.front = [apps[pid] for pid in front]
 
     async def open(self, bundle):
+        await self.end_live()
         async with self.lock, self.connect() as lockdown:
             if bundle not in self.info:  # not read yet, or installed since then
                 await self._read_installed(lockdown)
@@ -172,25 +181,36 @@ class Phone:
             await appstate.open_app(lockdown, bundle)
 
     async def close(self, bundle):
+        await self.end_live()
         async with self.lock, self.connect() as lockdown:
             if not await appstate.close_app(lockdown, bundle, self.info or None):
                 raise ValueError(f"{self.title(bundle)} is not running")
 
+    def webdriveragent(self):
+        if self.wda is None or self.wda.ip != self.ip:
+            self.wda = touch.Wda(self.ip, self.udid)
+        return self.wda
+
+    def _go_live(self):
+        if self.live is None or not self.live.active:
+            self.live = Live(self)
+        return self.live
+
+    async def end_live(self):
+        """Frees the phone for something that needs it alone. A browser that still wants pictures starts it again."""
+        if self.live is not None:
+            live, self.live = self.live, None
+            await live.stop()
+
+    async def picture(self, after):
+        """Returns (picture, time) as soon as there is one newer than that, or (None, None) if it takes long."""
+        return (self.screen, self.screen_at) if await self._go_live().newer_than(after) else (None, None)
+
     async def touch(self, action):
-        """Tap, swipe or type, and then look at the screen again."""
-        async with self.lock:
-            if not device.needs_tunnel(self.ios):
-                if self.wda is None or self.wda.ip != self.ip:
-                    self.wda = touch.Wda(self.ip, self.udid)
-                await self.wda.do(action)
-            async with self.connect() as lockdown, device.developer(lockdown) as services:
-                if device.needs_tunnel(self.ios):
-                    await touch.do_new(services, action)
-                await asyncio.sleep(0.7)  # let the phone draw the result
-                async with DvtProvider(services) as dvt:
-                    await self._read_screen(services, dvt)
+        await self._go_live().do(action)
 
     async def mount(self):
+        await self.end_live()
         async with self.lock, self.connect() as lockdown:
             await device.mount(lockdown)
 
@@ -295,9 +315,14 @@ class HelperPhone(Phone):
             await self._ask("close", bundle)
 
     async def touch(self, action):
-        async with self.lock:
-            answer = await self._ask("touch", action=action)
-            self.screen, self.screen_at = base64.b64decode(answer["screen"]), answer["screen_at"]
+        await self._ask("touch", action=action)
+
+    async def picture(self, after):
+        answer = await self._ask("picture", action=after)
+        if answer["screen"] is None:
+            return None, None
+        self.screen, self.screen_at = base64.b64decode(answer["screen"]), answer["screen_at"]
+        return self.screen, self.screen_at
 
     async def mount(self):
         async with self.lock:

@@ -39,14 +39,16 @@ async def handle(request):
         elif request["do"] == "mount":
             await device.contained(phone.mount())
         elif request["do"] == "touch":
-            await device.contained(phone.touch(request["action"]))
-            answer["screen"], answer["screen_at"] = base64.b64encode(phone.screen).decode(), phone.screen_at
+            await phone.touch(request["action"])
+        elif request["do"] == "picture":
+            picture, answer["screen_at"] = await phone.picture(request["action"])
+            answer["screen"] = base64.b64encode(picture).decode() if picture else None
         elif request["do"] in ("open", "close"):
             await device.contained(getattr(phone, request["do"])(request["bundle"]))
         else:
             raise ValueError("unknown request")
     except Exception as e:
-        answer["error"] = str(e) or type(e).__name__
+        answer["error"] = device.explain(e)
     return answer
 
 
@@ -60,10 +62,17 @@ async def main(output):
         os._exit(0)  # at once, even in the middle of something
 
     threading.Thread(target=read, daemon=True).start()
-    while True:
-        answer = await handle(await requests.get())
-        output.write(json.dumps(answer).encode() + b"\n")
+    running = set()
+
+    async def respond(request):
+        answer = await handle(request)
+        output.write(json.dumps(answer).encode() + b"\n")  # not interrupted, because nothing is awaited here
         output.flush()
+
+    while True:  # side by side, because gestures must not wait for pictures. The phone's own locks keep order.
+        task = asyncio.create_task(respond(await requests.get()))
+        running.add(task)
+        task.add_done_callback(running.discard)
 
 
 if __name__ == "__main__":
