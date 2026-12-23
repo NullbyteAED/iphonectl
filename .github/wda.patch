@@ -1,0 +1,31 @@
+diff --git a/WebDriverAgentLib/Routing/FBHTTPServer.m b/WebDriverAgentLib/Routing/FBHTTPServer.m
+index 767e7fc..62a065f 100644
+--- a/WebDriverAgentLib/Routing/FBHTTPServer.m
++++ b/WebDriverAgentLib/Routing/FBHTTPServer.m
+@@ -570,6 +570,13 @@ static const int64_t FBStaleConnectionSweepIntervalSec = 10;
+   if (nil == requestHeaders) {
+     return nil;
+   }
++  // iphonectl: answer only to whoever started this runner. Without a key, refuse everything.
++  NSString *expectedKey = NSProcessInfo.processInfo.environment[@"IPHONECTL_KEY"];
++  NSString *givenKey = requestHeaders[@"x-iphonectl-key"];
++  if (0 == expectedKey.length || nil == givenKey || ![givenKey isEqualToString:expectedKey]) {
++    [self respondBadRequestToClient:client];
++    return nil;
++  }
+   NSUInteger contentLength = 0;
+   if (![self resolveBodyLength:&contentLength fromHeaderFields:requestHeaders forClient:client]) {
+     return nil;
+diff --git a/WebDriverAgentLib/Routing/FBWebServer.m b/WebDriverAgentLib/Routing/FBWebServer.m
+index 78200ac..161c24e 100644
+--- a/WebDriverAgentLib/Routing/FBWebServer.m
++++ b/WebDriverAgentLib/Routing/FBWebServer.m
+@@ -66,7 +66,7 @@ static NSString *const FBServerURLEndMarker = @"<-ServerURLHere";
+   if (![self startHTTPServer]) {
+     return;
+   }
+-  [self initScreenshotsBroadcaster];
++  // iphonectl: no open video stream of the screen (it has no key).
+ 
+   self.keepAlive = YES;
+   NSRunLoop *runLoop = [NSRunLoop mainRunLoop];

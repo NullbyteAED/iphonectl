@@ -1,0 +1,57 @@
+# Builds the unsigned WebDriverAgent app that iphonectl signs and installs. No secrets are needed or used:
+# signing happens on your own PC (iphonectl install-wda), so no Apple key or phone list ever comes here.
+name: Build WebDriverAgent
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/wda.yml', '.github/wda.patch', 'signing.py']
+permissions:
+  contents: read
+env:
+  WDA_COMMIT: 30aac069ecf7891fe1673482d3e962b181e714b5
+  BUNDLE: br.dev.nullbyte.wda
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: iphonectl, persist-credentials: false}
+      - name: Get WebDriverAgent and add the access key
+        run: |
+          git init -q wda && cd wda
+          git fetch -q --depth 1 https://github.com/appium/WebDriverAgent.git "$WDA_COMMIT"
+          git checkout -q FETCH_HEAD
+          git apply ../iphonectl/.github/wda.patch
+          sed -i '' "s/com\.facebook\.WebDriverAgentRunner;/$BUNDLE;/" WebDriverAgent.xcodeproj/project.pbxproj
+      - name: Build
+        run: |
+          cd wda && xcodebuild -version
+          xcodebuild build-for-testing -quiet -project WebDriverAgent.xcodeproj -scheme WebDriverAgentRunner \
+            -destination generic/platform=iOS -derivedDataPath ../build CODE_SIGNING_ALLOWED=NO ARCHS=arm64
+          mkdir -p ../out/Payload && cp -R ../build/Build/Products/Debug-iphoneos/WebDriverAgentRunner-Runner.app ../out/Payload/
+          cp LICENSE ../out/LICENSE-WebDriverAgent.txt
+      - name: Keep only what the phones use, and check it
+        run: |
+          cd out/Payload && plutil -p WebDriverAgentRunner-Runner.app/Info.plist
+          find . -name _CodeSignature -type d -prune -exec rm -rf {} +
+          find . -type f | while read -r f; do
+            file -b "$f" | grep -q Mach-O || continue
+            if lipo -info "$f" | grep -q '^Architectures'; then lipo "$f" -thin arm64 -output "$f.thin" && mv "$f.thin" "$f"; fi
+            chmod 755 "$f"
+            min=$(vtool -show-build "$f" | awk '/minos/ {print $2; exit}')
+            echo "$f needs iOS $min"
+            if [ "${min%%.*}" -gt 15 ]; then echo "::error::$f does not run on iOS 15"; exit 1; fi
+            cp "$f" /tmp/one && codesign -f -s - -i placeholder /tmp/one && cp /tmp/one "$f"  # makes room for the signature
+          done
+          cd .. && zip -qry ../WebDriverAgent.ipa Payload LICENSE-WebDriverAgent.txt && ls -l ../WebDriverAgent.ipa
+      - name: Sign it with a throwaway certificate, and let Apple's own tool check the result
+        run: |
+          python3 -m venv venv && venv/bin/pip -q install cryptography
+          venv/bin/python iphonectl/.github/check_signing.py WebDriverAgent.ipa signed
+          app=signed/Payload/WebDriverAgentRunner-Runner.app
+          codesign --verify --deep --strict -vvvv "$app"
+          codesign -dvvv --entitlements - "$app"
+          find "$app" \( -name '*.framework' -o -name '*.dylib' -o -name '*.xctest' \) | while read -r f; do codesign --verify --strict -vv "$f"; done
+      - uses: actions/upload-artifact@v4
+        with: {name: WebDriverAgent-unsigned, path: WebDriverAgent.ipa, retention-days: 90, if-no-files-found: error}
