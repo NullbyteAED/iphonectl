@@ -368,7 +368,7 @@ def add_file(path):
         profile = read_profile(data)
         check_profile(profile, read_certificate(CERTIFICATE.read_bytes()))
         PROFILE.write_bytes(data)
-        return f"profile \"{profile['Name']}\" for {len(profile['ProvisionedDevices'])} phones"
+        return f"profile \"{profile['Name']}\" with {len(profile['ProvisionedDevices'])} registered device(s)"
     try:
         certificate = read_certificate(data)
     except ValueError:
@@ -392,7 +392,7 @@ def show():
     print("2. Certificate:    ", f"ok until {certificate.not_valid_after_utc:%Y-%m-%d}" if certificate
           else "missing. Create an Apple Development certificate from the request, download it, and run: iphonectl signing <file.cer>")
     if profile:
-        print("3. Profile:        ", f"ok until {profile['ExpirationDate']:%Y-%m-%d}, {len(profile['ProvisionedDevices'])} phones, app ID {app_id(profile)}")
+        print("3. Profile:        ", f"ok until {profile['ExpirationDate']:%Y-%m-%d}, {len(profile['ProvisionedDevices'])} registered device(s), app ID {app_id(profile)}")
     else:
         print("3. Profile:         missing. Create an iOS App Development profile, download it, and run: iphonectl signing <file.mobileprovision>")
     print("4. WebDriverAgent: ", "ok" if APP.exists() else "missing. Download it from the GitHub build, and run: iphonectl signing <file.zip>")
@@ -404,7 +404,7 @@ def show():
 def main(words):
     if words == ["request"]:
         new_request()
-        print(f"Upload this file to Apple: {REQUEST}\nIt holds no secret. The private key next to it does, so never send that one.")
+        print(f"Upload this file to Apple: {REQUEST}\nIt holds no secret, but the private key next to it must stay on this PC.")
     elif words:
         print(f"added: {add_file(words[0])}")
     show()

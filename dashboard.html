@@ -217,7 +217,7 @@ function control(on) {
   $("#big").classList.toggle("control", on); $("#control").setAttribute("aria-pressed", on);
   set($("#control"), on ? "Stop controlling" : "Control phone");
   $("#touch-note").hidden = $("#typing").hidden = !on; from = null;
-  if (on) note(TOUCH_HELP);
+  if (on) { const p = phoneOf(bigId); note(`${p && p.screenAt ? `This screenshot is from ${ago(p.screenAt)}. ` : ""}${TOUCH_HELP}`); }
 }
 function spot(e) {
   const box = $("#big img").getBoundingClientRect();
