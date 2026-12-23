@@ -346,7 +346,7 @@ function drawPhone(p, card) {
   if (card.dataset.error) problems.push(card.dataset.error);
   if (p.needsMount) problems.push("The developer image is not mounted. This happens after a restart. The dashboard keeps trying to mount it, which needs the phone to be unlocked.");
   if (offline) problems.push(`${p.problems.connection}. Check that the phone is awake, on the network and still at ${p.ip}.`);
-  else for (const [what, why] of Object.entries(p.problems)) problems.push(`Could not read the ${what}: ${why}`);
+  else for (const [what, why] of Object.entries(p.problems)) problems.push(what === "WebDriverAgent" ? `WebDriverAgent ${why}.` : `Could not read the ${what}: ${why}`);
   set($(".problem", card), problems.join(" ")); $(".problem", card).hidden = !problems.length;
 
   $(".mount", card).hidden = !p.needsMount;
