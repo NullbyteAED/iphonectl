@@ -34,7 +34,7 @@ Run setup.cmd first: it installs everything this script needs.
 
 Options:
   -Listen <ip>    dashboard: let other devices open it too, at this address of the PC. "all" means every address
-  -KeepReady      dashboard: iOS 15 and 16: keep WebDriverAgent running, so control does not depend on starting it
+  -KeepReady      dashboard: iOS 15 and 16: keep WebDriverAgent running, so taps do not depend on starting it
   -NoBrowser      dashboard: only print the link, do not open the browser
   -ShowDetails    dashboard, status, front, watch, network: extra output to diagnose problems
                   (iOS 17 and later: also check, open, close, shot, mount)

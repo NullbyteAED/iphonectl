@@ -56,7 +56,8 @@ To leave the phones alone for a long time:
 - Have another way into this PC, such as Remote Desktop over a VPN, and try it.
 - Do not let Windows sleep, or restart for updates, while you are away.
 - "iphonectl dashboard -KeepReady" keeps WebDriverAgent running on iOS 15 and
-  16. Then taps, opening and closing do not depend on starting it later.
+  16. Then taps do not depend on starting it later. Opening and closing apps
+  never need it, but use it if Apple's own service does not answer.
 - A phone with a passcode that restarts stays off Wi-Fi until it is unlocked in
   person. Do not remove the passcode: apps can lose keys that depend on it.
 

@@ -352,7 +352,7 @@ function drawPhone(p, card) {
   $(".mount", card).hidden = !p.needsMount;
   const canControl = !offline && !p.needsMount;
   $(".open", card).disabled = !canControl || !(p.installed.user.length + p.installed.system.length);
-  $(".close", card).disabled = !canControl || !p.running.length;
+  $(".close", card).disabled = !canControl || !(p.running.length + p.installed.user.length);
   $(".check", card).disabled = p.checking;
   $(".restart", card).disabled = offline;
 }
@@ -396,16 +396,18 @@ async function load() {
 function pick(id, what) {
   const p = phoneOf(id), dialog = $("#pick"), find = $("#find");
   const front = new Set((p.front || []).map(a => a.bundle));
-  // For closing, the app on screen comes first. For opening, your own apps do.
+  // For closing, the app on screen comes first, then what was last seen running, then your other apps, since that
+  // list can be some minutes old. For opening, your own apps come first.
+  const running = new Set(p.running.map(a => a.bundle));
   const all = what === "open" ? [...p.installed.user, ...p.installed.system]
-    : [...p.running].sort((a, b) => front.has(b.bundle) - front.has(a.bundle));
+    : [...[...p.running].sort((a, b) => front.has(b.bundle) - front.has(a.bundle)), ...p.installed.user.filter(a => !running.has(a.bundle))];
   set($("#pick-title"), what === "open" ? `Open an app on ${p.name}` : `Close an app on ${p.name}`);
   const fill = () => {
     const q = find.value.trim().toLowerCase();
     const items = all.filter(a => (a.title + " " + a.bundle).toLowerCase().includes(q)).map(a => {
       const li = document.createElement("li"), button = document.createElement("button"), small = document.createElement("small");
       button.type = "button"; button.textContent = a.title;
-      small.textContent = a.bundle + (what === "close" && front.has(a.bundle) ? " (on screen)" : ""); button.append(small);
+      small.textContent = a.bundle + (what !== "close" ? "" : front.has(a.bundle) ? " (on screen)" : running.has(a.bundle) ? " (running)" : ""); button.append(small);
       button.onclick = () => {
         dialog.close();
         confirmFirst({
