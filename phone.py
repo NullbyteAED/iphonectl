@@ -27,6 +27,7 @@ from pymobiledevice3.services.diagnostics import DiagnosticsService
 CHECK_EVERY = 60  # seconds
 APP_CONTROL_EVERY = 300  # iOS 16 and earlier: seconds between looks at the running apps, unless somebody asks
 APP_CONTROL_AT_MOST = 1800  # the same while it fails
+READY_AFTER = 60  # seconds before WebDriverAgent is started after mounting, and between the first tries
 APPS_EVERY = 600  # the list of installed apps changes rarely and is slow to read
 
 
@@ -53,7 +54,7 @@ class Phone:
         self.mount_failures = 0
         self.apps_due = self.ready_due = 0.0
         self.app_problem = self.ready_problem = None
-        self.failures = 0
+        self.failures = self.ready_failures = 0
         self.front_at = None
         self.checking = False
         self.wda = None  # WebDriverAgent, once something was tapped on an older phone
@@ -139,18 +140,23 @@ class Phone:
         if not await device.image_is_mounted(lockdown):
             self.needs_mount = True
             self.front, self.running, self.apps_due = None, [], 0.0
+            # The services in the image need a moment after it is mounted. Starting WebDriverAgent at once failed.
+            self.ready_due, self.ready_failures = time.monotonic() + READY_AFTER, 0
             return
         await self._part("screenshot", self._read_screen(lockdown, None))
         if self.keep_ready and not self.webdriveragent().running and time.monotonic() >= self.ready_due:
-            self.ready_due = time.monotonic() + APP_CONTROL_EVERY
             try:
                 await device.contained(self.wda.start(), 110)
-                self.ready_problem = None
             except Exception as e:
-                self.ready_problem = f"it could not be started: {explain(e)}"
-                self.ready_due = time.monotonic() + APP_CONTROL_AT_MOST
-        if self.ready_problem:
-            self.problems["state of WebDriverAgent"] = self.ready_problem
+                self.ready_failures += 1
+                wait = min(READY_AFTER * 2 ** (self.ready_failures - 1), APP_CONTROL_AT_MOST)
+                self.ready_due = time.monotonic() + wait
+                why = explain(e).removeprefix("WebDriverAgent did not start: ")
+                self.ready_problem = f"could not be started, so taps may not work: {why}. Next try in {wait // 60} min"
+        if self.wda and self.wda.running:  # also when a tap has started it since
+            self.ready_failures, self.ready_problem = 0, None
+        elif self.ready_failures > 1:  # a single failure is common right after a restart, and the next try follows soon
+            self.problems["WebDriverAgent"] = self.ready_problem
         if time.monotonic() >= self.apps_due:
             await self._use_app_control(lockdown)
         if self.wda and self.wda.running:  # it knows the app on screen at any time
