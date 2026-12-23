@@ -15,7 +15,7 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl watch <name>             print app changes as they happen (Ctrl+C stops)
   iphonectl battery [name]           charge level and charging state (no name = all phones)
   iphonectl network <name>           Wi-Fi or Ethernet, and the Wi-Fi name if iOS reveals it
-  iphonectl dashboard [port]         watch and control the phones in a browser
+  iphonectl dashboard [port] [-Listen <address>]   watch and control the phones in a browser
   iphonectl shot  <name> [file.png]  save a screenshot of the phone
   iphonectl tap   <name> <x> <y>     tap: 50 50 is the middle, 0 0 the top left, 100 100 the bottom right
   iphonectl swipe <name> <x> <y> <x2> <y2>   swipe between two points, in the same percentages
@@ -39,6 +39,7 @@ param(
     [Parameter(Position = 2)][string]$Value,
     [Parameter(Position = 3, ValueFromRemainingArguments = $true)][string[]]$More,   # tap and swipe
     [switch]$Yes,          # update: do not ask
+    [string]$Listen,       # dashboard: address of this PC to listen on, or all. Without it, only this PC can connect
     [switch]$NoBrowser,    # dashboard: only print the link
     [switch]$ShowDetails   # extra output for status, front, watch and network, to diagnose problems
 )
@@ -212,6 +213,7 @@ The phone is saved, but Developer Mode is off. On the phone:"
             if ($Name -notmatch '^\d{2,5}$') { Fail 'the port must be a number, such as 8377' }
             $options += @('--port', $Name)
         }
+        if ($Listen) { $options += '--listen', $Listen }
         if ($NoBrowser) { $options += '--no-browser' }
         $env:IPHONECTL_PARENT = $PID   # the dashboard ends when this PowerShell does
         Invoke-Helper $options 'dashboard.py'
