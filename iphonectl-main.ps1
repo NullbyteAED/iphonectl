@@ -34,7 +34,7 @@ Run setup.cmd first: it installs everything this script needs.
 Options:
   -Listen <ip>    dashboard: let other devices open it too, at this address of the PC. "all" means every address
   -NoBrowser      dashboard: only print the link, do not open the browser
-  -ShowDetails    status, front, watch, network: extra output to diagnose problems
+  -ShowDetails    dashboard, status, front, watch, network: extra output to diagnose problems
                   (iOS 17 and later: also check, open, close, shot, mount)
   -Yes            update: install without asking
 
@@ -48,7 +48,7 @@ param(
     [switch]$Yes,          # update: do not ask
     [string]$Listen,       # dashboard: address of this PC to listen on, or all. Without it, only this PC can connect
     [switch]$NoBrowser,    # dashboard: only print the link
-    [switch]$ShowDetails   # extra output for status, front, watch and network, to diagnose problems
+    [switch]$ShowDetails   # extra output for dashboard, status, front, watch and network, to diagnose problems
 )
 
 $ErrorActionPreference = 'Stop'
@@ -225,6 +225,7 @@ The phone is saved, but Developer Mode is off. On the phone:"
         }
         if ($Listen) { $options += '--listen', $Listen }
         if ($NoBrowser) { $options += '--no-browser' }
+        if ($ShowDetails) { $options += '--debug' }
         $env:IPHONECTL_PARENT = $PID   # the dashboard ends when this PowerShell does
         Invoke-Helper $options 'dashboard.py'
     }

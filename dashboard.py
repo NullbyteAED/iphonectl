@@ -45,9 +45,28 @@ adding_task = None
 checks = {}  # running checks, by phone
 
 
+logged = {}  # what was last printed about each phone
+
+
+def log(phone, text):
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {phone.name}: {text}", flush=True)
+
+
+async def check_and_log(phone):
+    """Prints a line when something about the phone goes wrong, changes or recovers, and not at every check."""
+    await phone.check()
+    problems = [f"{what}: {why}" for what, why in phone.problems.items()]
+    if phone.needs_mount:
+        problems.append("the developer image is not mounted")
+    now = "; ".join(problems)
+    if now != logged.get(phone.udid, ""):
+        log(phone, now or "everything works again")
+    logged[phone.udid] = now
+
+
 def start_check(phone):
     if phone.udid not in checks or checks[phone.udid].done():
-        checks[phone.udid] = asyncio.create_task(phone.check())
+        checks[phone.udid] = asyncio.create_task(check_and_log(phone))
 
 
 def read_phones():
@@ -174,8 +193,10 @@ async def act(phone, work, limit=150):
     try:
         await asyncio.wait_for(work, limit)
     except asyncio.TimeoutError:
+        log(phone, "an action took too long")
         raise HTTPException(504, "The phone took too long to answer. Check its screen before trying again.")
     except Exception as e:
+        log(phone, f"an action failed: {explain(e)}")
         raise HTTPException(502, explain(e))
     await asyncio.sleep(1.5)  # let the phone finish its animation before the new screenshot
     start_check(phone)
@@ -221,8 +242,10 @@ async def touch_phone(udid: str, action: Touch):
     try:
         await asyncio.wait_for(phone.touch(wanted), 240)  # the first time, WebDriverAgent has to start
     except asyncio.TimeoutError:
+        log(phone, f"{wanted['kind']} took too long")
         raise HTTPException(504, "The phone took too long to answer. Check its screen before trying again.")
     except Exception as e:
+        log(phone, f"{wanted['kind']} failed: {explain(e)}")
         raise HTTPException(502, explain(e))
     return {"ok": True}
 
@@ -234,6 +257,7 @@ async def live_picture(udid: str, after: float = 0):
     try:
         picture, at = await asyncio.wait_for(phone.picture(after), 60)
     except Exception as e:
+        log(phone, f"live pictures stopped: {explain(e)}")
         raise HTTPException(502, explain(e))
     if picture is None:
         return Response(status_code=204)
@@ -373,9 +397,10 @@ def main():
     parser.add_argument("--port", type=int, default=8377)
     parser.add_argument("--listen", type=listen_address, default="127.0.0.1")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--debug", action="store_true")
     options = parser.parse_args()
 
-    logging.basicConfig(level=logging.ERROR)
+    logging.basicConfig(level=logging.INFO if options.debug else logging.ERROR, format="%(asctime)s  %(name)s: %(message)s")
     if sys.platform == "win32":  # the same event loop that pymobiledevice3 itself uses on Windows
         warnings.simplefilter("ignore", category=DeprecationWarning)
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

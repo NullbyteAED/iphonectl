@@ -39,7 +39,7 @@ Register-ArgumentCompleter -Native -CommandName 'iphonectl', 'iphonectl.cmd' -Sc
     $choices = [ordered]@{}
 
     if ($wordToComplete -like '-*') {
-        if ($command -in 'status', 'front', 'watch', 'network') { $choices['-ShowDetails'] = 'Extra output to diagnose problems' }
+        if ($command -in 'dashboard', 'status', 'front', 'watch', 'network') { $choices['-ShowDetails'] = 'Extra output to diagnose problems' }
         if ($command -eq 'update') { $choices['-Yes'] = 'Install without asking' }
         if ($command -eq 'dashboard') { $choices['-NoBrowser'] = 'Only print the link'; $choices['-Listen'] = 'Address of this PC to listen on, or all' }
     }

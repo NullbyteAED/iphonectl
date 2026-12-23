@@ -110,6 +110,12 @@ async def session(ip, udid):
                 await close_quietly(shared.lockdown.close())
 
 
+def renew(udid):
+    """The next user gets a new connection. The present one closes when its last user is done."""
+    for key in [k for k in Shared.open if k[1] == udid]:
+        del Shared.open[key]
+
+
 async def release(udid):
     """Closes a connection that was kept open and is not in use."""
     for key, shared in list(Shared.open.items()):

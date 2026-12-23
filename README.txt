@@ -44,6 +44,8 @@ also open and close apps, after asking you to confirm. Each phone is checked
 once a minute while the command is running. Ctrl+C stops it.
 It can also add phones (plugged into this PC by USB) and remove them.
 Only this PC can open the page, and only with the link the command prints.
+The window prints a line with the time whenever a phone starts to fail or works
+again. Add -ShowDetails to see what happens underneath.
 To open it from other devices, listen on a network address of this PC:
   iphonectl dashboard -Listen 192.168.1.10
   iphonectl dashboard 9000 -Listen all      every network, on port 9000
