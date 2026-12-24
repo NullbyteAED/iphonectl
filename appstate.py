@@ -254,6 +254,8 @@ async def do_check(args, lockdown):
 
 
 async def main(args):
+    if args.command == "mount":
+        print(f"Connecting to {args.host}...", file=sys.stderr, flush=True)
     async with device.session(args.host, args.udid) as lockdown:
         work = {"watch": watch, "open": do_open, "close": do_close, "shot": do_shot, "mount": do_mount, "check": do_check,
                 "network": do_network}
@@ -275,6 +277,9 @@ if __name__ == "__main__":
         parser.add_argument("bundle", nargs="?")
         parser.add_argument("--debug", action="store_true")
         options = parser.parse_args()
+        if options.debug and options.command == "mount":
+            logging.getLogger().setLevel(logging.DEBUG)
+            logging.getLogger("asyncio").setLevel(logging.INFO)
         job = main(options)
     try:
         sys.exit(asyncio.run(device.contained(job)))
