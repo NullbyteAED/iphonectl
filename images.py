@@ -22,8 +22,19 @@ from pymobiledevice3.services.mobile_image_mounter import (
     uses_cryptex_image,
 )
 
+ASKING = "Asking the phone whether it has the developer image"
 DOWNLOADING, SENDING, CHECKING = "Downloading the developer image", "Sending it to the phone", "The phone is checking it"
 CHUNK = 1 << 16
+
+
+async def within(seconds, work, doing):
+    """The phone or the network can stop answering without closing the connection, and that would wait forever."""
+    try:
+        return await asyncio.wait_for(work, seconds)
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"no answer for {seconds} seconds while {doing}. Is the dashboard closed, the phone unlocked, and "
+                           "the network between this PC and the phone all right? Mounting over USB avoids the network: "
+                           "plug the phone in and run iphonectl add again with the same name and address") from None
 
 
 def nothing(what, done, total):
@@ -71,21 +82,25 @@ class Mounter(DeveloperDiskImageMounter):
     async def upload_image(self, image_type, image, signature):
         """The same as in the library, but in pieces."""
         request = {"Command": "ReceiveBytes", "ImageType": image_type, "ImageSize": len(image), "ImageSignature": signature}
-        answer = await self.service.send_recv_plist(request)
+        answer = await within(45, self.service.send_recv_plist(request), "offering the image to the phone")
         if answer.get("Status") != "ReceiveBytesAck":
             raise PyMobileDevice3Exception(f"the phone refused the developer image: {answer}")
         for at in range(0, len(image), CHUNK):
-            await self.service.sendall(image[at:at + CHUNK])
+            await within(45, self.service.sendall(image[at:at + CHUNK]), "sending the image")
             self.report(SENDING, min(at + CHUNK, len(image)), len(image))
         self.report(CHECKING, 0, 0)
-        answer = await self.service.recv_plist()
+        answer = await within(120, self.service.recv_plist(), "the phone was checking the image")
         if answer.get("Status") != "Complete":
             raise PyMobileDevice3Exception(f"the phone did not accept the developer image: {answer}")
 
 
 async def mount_older(lockdown, report):
-    async with Mounter(lockdown=lockdown) as mounter:
-        await mounter.raise_if_cannot_mount()
+    async def ask():
+        async with Mounter(lockdown=lockdown) as mounter:
+            await mounter.raise_if_cannot_mount()
+
+    report(ASKING, 0, 0)
+    await within(45, ask(), "asking the phone whether it has the image")
     # Apple never shipped a 12.5 image; 12.5.x uses the 12.4 one.
     version = ".".join(lockdown.product_version.split(".")[:2])
     files = await asyncio.to_thread(fetch_older, "12.4" if version == "12.5" else version, report)
