@@ -231,6 +231,9 @@ class Wda:
                     raise RuntimeError("the phone's service for app control is not responding, and taps need it. Pictures "
                                        "use another one. If this stays, restart the phone, unlock it, and mount the "
                                        "developer image")
+                if "looking up pid" in str(error):  # iOS says that it opened the app, but there is none
+                    raise RuntimeError("iOS refused to run WebDriverAgent. Install it again: iphonectl install-wda <name>. If "
+                                       "that does not help, open WebDriverAgentRunner on the phone and see what it says")
                 raise RuntimeError(f"WebDriverAgent did not start: {explain(error) if error else 'it ended at once'}")
             try:
                 await self.ask("GET", "/status", limit=4)
