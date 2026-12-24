@@ -70,7 +70,7 @@ async def mount(udid):
     async with await connect(udid, plistlib.loads(own_file(udid).read_bytes())) as phone:
         if not phone.paired:
             raise RuntimeError("the phone did not accept the pairing. Run iphonectl add again")
-        await device.mount(phone)
+        await device.mount_with_bar(phone)
 
 
 async def main(udid):

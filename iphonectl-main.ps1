@@ -37,7 +37,7 @@ Options:
   -KeepReady      dashboard: iOS 15 and 16: keep WebDriverAgent running, so taps do not depend on starting it
   -NoBrowser      dashboard: only print the link, do not open the browser
   -ShowDetails    dashboard, status, front, watch, network: extra output to diagnose problems
-                  (iOS 17 and later: also check, open, close, shot, mount)
+                  (also mount, and on iOS 17 and later check, open, close, shot)
   -Yes            update: install without asking
 
 It never erases, restores, updates, or changes the passcode of a phone.
@@ -102,13 +102,6 @@ function Save-Phone([string]$PhoneName, [string]$Udid, [string]$Ip, [string]$Ios
     $rows = @(Get-Phones | Where-Object { $_.Name -ne $PhoneName })
     $rows += [pscustomobject]@{ Name = $PhoneName; Udid = $Udid; Ip = $Ip; Ios = $Ios }
     $rows | Export-Csv -NoTypeInformation -Encoding UTF8 $Phones
-}
-
-function Mount-Image([string]$Ios, [string[]]$Target) {
-    # Apple never shipped a 12.5 image; 12.5.x uses the 12.4 one.
-    $version = @()
-    if ($Ios -like '12.5*') { $version = @('--version', '12.4') }
-    Pmd (@('mounter', 'auto-mount') + $version + $Target)
 }
 
 function Get-NetTarget($Phone) { @('--mobdev2-host', $Phone.Ip, '--udid', $Phone.Udid) }
@@ -291,9 +284,7 @@ The phone is saved, but Developer Mode is off. On the phone:"
     }
     'mount' {
         Need ([bool]$Name)
-        $p = Get-Phone $Name
-        if (Test-NeedsTunnel $p) { Invoke-AppState 'mount' $p }
-        Mount-Image $p.Ios (Get-NetTarget $p)
+        Invoke-AppState 'mount' (Get-Phone $Name)
     }
     'setip' {
         Need ($Name -and $Value)

@@ -336,6 +336,7 @@ function drawPhone(p, card) {
   set($(".health", card), h ? [h.percent != null && `Health ${h.percent}%`, h.cycles != null && `${h.cycles} cycles`, h.celsius != null && `${h.celsius} °C`].filter(Boolean).join(", ") : "");
 
   const age = [];
+  if (p.mounting) age.push(`${p.mounting}.`);
   if (p.checking) age.push("Checking now.");
   if (p.screenAt) age.push(`Screenshot from ${ago(p.screenAt)}.`);
   if (!offline && p.front && p.frontAt && state.now - p.frontAt > 90) age.push(`App seen ${ago(p.frontAt)}.`);
@@ -344,12 +345,12 @@ function drawPhone(p, card) {
 
   const problems = [];
   if (card.dataset.error) problems.push(card.dataset.error);
-  if (p.needsMount) problems.push("The developer image is not mounted. This happens after a restart. The dashboard keeps trying to mount it, which needs the phone to be unlocked.");
+  if (p.needsMount && !p.mounting) problems.push("The developer image is not mounted. This happens after a restart. The dashboard keeps trying to mount it, which needs the phone to be unlocked.");
   if (offline) problems.push(`${p.problems.connection}. Check that the phone is awake, on the network and still at ${p.ip}.`);
   else for (const [what, why] of Object.entries(p.problems)) problems.push(what === "WebDriverAgent" ? `WebDriverAgent ${why}.` : `Could not read the ${what}: ${why}`);
   set($(".problem", card), problems.join(" ")); $(".problem", card).hidden = !problems.length;
 
-  $(".mount", card).hidden = !p.needsMount;
+  $(".mount", card).hidden = !p.needsMount || !!p.mounting;
   const canControl = !offline && !p.needsMount;
   $(".open", card).disabled = !canControl || !(p.installed.user.length + p.installed.system.length);
   $(".close", card).disabled = !canControl || !(p.running.length + p.installed.user.length);
