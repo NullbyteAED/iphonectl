@@ -40,6 +40,10 @@ class NotRunning(Exception):
     pass
 
 
+class AppSilent(RuntimeError):
+    """The app on screen does not answer WebDriverAgent: it crashed, hangs, or is just opening or closing."""
+
+
 class SessionGone(RuntimeError):
     pass
 
@@ -161,6 +165,8 @@ class Wda:
         if status >= 400:
             if isinstance(value, dict) and value.get("error") == "invalid session id":
                 raise SessionGone("the session with WebDriverAgent ended")
+            if isinstance(value, dict) and value.get("error") == "stale element reference":
+                raise AppSilent("the app on screen does not answer. It may have crashed or be hanging: close it and open it again")
             raise RuntimeError(str(value.get("message") if isinstance(value, dict) else value).splitlines()[0])
         return answer
 
@@ -302,10 +308,36 @@ class Wda:
         if not await self.find():
             await self.start()
         try:
-            await self._do(action)
+            await self._patient(action)
         except SessionGone:  # another iphonectl used the same WebDriverAgent, which knows only one session
             self.session = None
+            await self._patient(action)
+
+    async def _measure_by(self, app):
+        await self.ask("POST", f"/session/{self.session}/appium/settings", {"settings": {"defaultActiveApplication": app}})
+
+    async def _patient(self, action):
+        """WebDriverAgent asks the app on screen how large it is before it touches anything, so an app that crashed or hangs
+        would block every tap. Nothing was touched yet when that fails, so trying again cannot tap twice."""
+        try:
             await self._do(action)
+            return
+        except AppSilent:
+            await asyncio.sleep(1)  # an app that is just opening or closing
+        try:
+            await self._do(action)
+            return
+        except AppSilent:
+            pass
+        # Ask the home screen instead, which always runs. Not always, because it does not turn with an app in landscape.
+        await self._measure_by("com.apple.springboard")
+        try:
+            await self._do(action)
+        finally:
+            try:
+                await self._measure_by("auto")
+            except (NotRunning, RuntimeError):
+                self.session = None  # a new session starts with the normal setting
 
     async def _do(self, action):
         self.used = time.monotonic()
