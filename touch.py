@@ -214,12 +214,16 @@ class Wda:
                 self.key = json.loads(self.file.read_text())["key"]
             except (OSError, ValueError, KeyError):
                 return False
-        try:
-            await self.ask("GET", "/status", limit=4)
-            return True
-        except (NotRunning, RuntimeError):
-            self.key = self.session = None
-            return False
+        tries = 4 if self.task is not None and not self.task.done() else 1  # ours still runs, so this is only the network
+        for n in range(tries):
+            try:
+                await self.ask("GET", "/status", limit=4)
+                return True
+            except (NotRunning, RuntimeError):
+                if n < tries - 1:
+                    await asyncio.sleep(1)
+        self.key = self.session = None
+        return False
 
     async def adopt(self):
         """Takes over one that an earlier dashboard left running, so that it does not run forever."""
@@ -229,6 +233,13 @@ class Wda:
     @property
     def running(self):
         return self.adopted or (self.task is not None and not self.task.done())
+
+    def ending(self):
+        """Why the one that was started here is not running anymore."""
+        if self.task is None or not self.task.done() or self.task.cancelled():
+            return "it was stopped"
+        error = self.task.exception()
+        return explain(error) if error else "iOS ended it"
 
     async def active_app(self):
         """The bundle ID of the app on screen."""
