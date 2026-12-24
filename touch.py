@@ -23,6 +23,7 @@ import appstate
 import device
 from device import explain
 from pymobiledevice3.exceptions import InvalidServiceError, StartServiceError
+from pymobiledevice3.services.dvt.testmanaged.dtx_services import XCUITestListener
 from pymobiledevice3.services.dvt.testmanaged.xcuitest import TestConfig, XCUITestService
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
 
@@ -37,6 +38,10 @@ HOLD_UP = {"kind": "path", "path": [(50, 99.5, 0), (50, 62, 350), (50, 60, 450),
 
 class NotRunning(Exception):
     pass
+
+
+class AppSilent(RuntimeError):
+    """The app on screen does not answer WebDriverAgent: it crashed, hangs, or is just opening or closing."""
 
 
 class SessionGone(RuntimeError):
@@ -99,6 +104,34 @@ def at(path, ms):
     return path[-1][:2]
 
 
+def reason(error):
+    """What the phone says in an error, with the errors inside it. The library shows only that there was one."""
+    found, seen = [], 0
+    while error is not None and seen < 5:
+        info = getattr(error, "user_info", None) or {}
+        for key in ("NSLocalizedDescription", "NSLocalizedFailureReason", "NSLocalizedRecoverySuggestion", "NSDebugDescription"):
+            text = str(info.get(key) or "").strip()
+            if text and not any(text in other for other in found):
+                found.append(text)
+        if not info:
+            found.append(f"{getattr(error, 'domain', type(error).__name__)} code {getattr(error, 'code', '?')}")
+        error, seen = info.get("NSUnderlyingError"), seen + 1
+    return " / ".join(found) or "no reason given"
+
+
+class Refusal(XCUITestListener):
+    """Keeps the reason when iOS does not let WebDriverAgent control the phone."""
+
+    def __init__(self):
+        self.reason = None
+
+    async def initialization_for_ui_testing_did_fail(self, error):
+        self.reason = self.reason or reason(error)
+
+    async def did_fail_to_bootstrap(self, error):
+        self.reason = self.reason or reason(error)
+
+
 class Wda:
     """WebDriverAgent on one phone. The key is saved while it runs, so that "iphonectl tap" can use the one
     that the dashboard started, which is much faster than starting its own."""
@@ -132,6 +165,8 @@ class Wda:
         if status >= 400:
             if isinstance(value, dict) and value.get("error") == "invalid session id":
                 raise SessionGone("the session with WebDriverAgent ended")
+            if isinstance(value, dict) and value.get("error") == "stale element reference":
+                raise AppSilent("the app on screen does not answer. It may have crashed or be hanging: close it and open it again")
             raise RuntimeError(str(value.get("message") if isinstance(value, dict) else value).splitlines()[0])
         return answer
 
@@ -144,7 +179,14 @@ class Wda:
                 raise RuntimeError("WebDriverAgent is not installed on this phone. Run: iphonectl install-wda <name>")
             config = await TestConfig.create_for(services, bundle)
             config.runner_app_env = {"USE_PORT": str(PORT), "IPHONECTL_KEY": self.key}
-            await XCUITestService(services).run(config)
+            refusal = Refusal()
+            try:
+                await XCUITestService(services).run(config, listener=refusal)
+            finally:
+                if refusal.reason and not isinstance(sys.exc_info()[1], asyncio.CancelledError):  # says more than whatever happens to the connection after it
+                    raise RuntimeError(
+                        f"iOS does not let it control the phone ({refusal.reason}). Look at the phone while it starts: it can "
+                        "ask for the passcode to enable UI Automation. Settings > Developer > Enable UI Automation must be on")
 
     async def _on_screen(self):
         async with device.session(self.ip, self.udid) as lockdown, device.developer(lockdown) as services:
@@ -172,12 +214,16 @@ class Wda:
                 self.key = json.loads(self.file.read_text())["key"]
             except (OSError, ValueError, KeyError):
                 return False
-        try:
-            await self.ask("GET", "/status", limit=4)
-            return True
-        except (NotRunning, RuntimeError):
-            self.key = self.session = None
-            return False
+        tries = 4 if self.task is not None and not self.task.done() else 1  # ours still runs, so this is only the network
+        for n in range(tries):
+            try:
+                await self.ask("GET", "/status", limit=4)
+                return True
+            except (NotRunning, RuntimeError):
+                if n < tries - 1:
+                    await asyncio.sleep(1)
+        self.key = self.session = None
+        return False
 
     async def adopt(self):
         """Takes over one that an earlier dashboard left running, so that it does not run forever."""
@@ -187,6 +233,13 @@ class Wda:
     @property
     def running(self):
         return self.adopted or (self.task is not None and not self.task.done())
+
+    def ending(self):
+        """Why the one that was started here is not running anymore."""
+        if self.task is None or not self.task.done() or self.task.cancelled():
+            return "it was stopped"
+        error = self.task.exception()
+        return explain(error) if error else "iOS ended it"
 
     async def active_app(self):
         """The bundle ID of the app on screen."""
@@ -266,10 +319,36 @@ class Wda:
         if not await self.find():
             await self.start()
         try:
-            await self._do(action)
+            await self._patient(action)
         except SessionGone:  # another iphonectl used the same WebDriverAgent, which knows only one session
             self.session = None
+            await self._patient(action)
+
+    async def _measure_by(self, app):
+        await self.ask("POST", f"/session/{self.session}/appium/settings", {"settings": {"defaultActiveApplication": app}})
+
+    async def _patient(self, action):
+        """WebDriverAgent asks the app on screen how large it is before it touches anything, so an app that crashed or hangs
+        would block every tap. Nothing was touched yet when that fails, so trying again cannot tap twice."""
+        try:
             await self._do(action)
+            return
+        except AppSilent:
+            await asyncio.sleep(1)  # an app that is just opening or closing
+        try:
+            await self._do(action)
+            return
+        except AppSilent:
+            pass
+        # Ask the home screen instead, which always runs. Not always, because it does not turn with an app in landscape.
+        await self._measure_by("com.apple.springboard")
+        try:
+            await self._do(action)
+        finally:
+            try:
+                await self._measure_by("auto")
+            except (NotRunning, RuntimeError):
+                self.session = None  # a new session starts with the normal setting
 
     async def _do(self, action):
         self.used = time.monotonic()
@@ -458,6 +537,7 @@ async def main(words):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.ERROR)
+    logging.getLogger("pymobiledevice3.services.dvt.testmanaged.dtx_services").setLevel(logging.CRITICAL)  # see Refusal
     if sys.platform == "win32":  # the same event loop that pymobiledevice3 itself uses on Windows
         warnings.simplefilter("ignore", category=DeprecationWarning)
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

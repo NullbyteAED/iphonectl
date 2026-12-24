@@ -56,6 +56,9 @@ def log(phone, text):
 async def check_and_log(phone):
     """Prints a line when something about the phone goes wrong, changes or recovers, and not at every check."""
     await phone.check()
+    for note in phone.notes:
+        log(phone, note)
+    phone.notes.clear()
     problems = [f"{what}: {why}" for what, why in phone.problems.items()]
     if phone.needs_mount:
         problems.append("the developer image is not mounted")

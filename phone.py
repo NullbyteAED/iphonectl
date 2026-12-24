@@ -27,6 +27,7 @@ from pymobiledevice3.services.diagnostics import DiagnosticsService
 CHECK_EVERY = 60  # seconds
 APP_CONTROL_EVERY = 300  # iOS 16 and earlier: seconds between looks at the running apps, unless somebody asks
 APP_CONTROL_AT_MOST = 1800  # the same while it fails
+SILENT_CHECKS = 5  # after which WebDriverAgent counts as gone
 READY_AFTER = 60  # seconds before WebDriverAgent is started after mounting, and between the first tries
 APPS_EVERY = 600  # the list of installed apps changes rarely and is slow to read
 
@@ -59,6 +60,9 @@ class Phone:
         self.front_at = None
         self.checking = False
         self.wda = None  # WebDriverAgent, once something was tapped on an older phone
+        self.wda_ran = False  # at the last check
+        self.wda_silent = 0  # checks in a row that it did not answer
+        self.notes = []  # what happened to it, for the log
         self.live = None  # the open connection while somebody controls the phone
 
     def stop(self):
@@ -98,6 +102,7 @@ class Phone:
                 await self.webdriveragent().adopt()
             if self.wda and self.wda.running and not self.keep_ready and time.monotonic() - self.wda.used > touch.IDLE:
                 await self.wda.stop()
+                self.wda_ran = False
             self.checking = True
             self.problems = {}
             try:
@@ -145,14 +150,20 @@ class Phone:
             self.ready_due, self.ready_failures = time.monotonic() + READY_AFTER, 0
             return
         await self._part("screenshot", self._read_screen(lockdown, None))
+        if self.wda_ran and not (self.wda and self.wda.running):
+            self.notes.append(f"WebDriverAgent ended ({self.wda.ending() if self.wda else 'it was stopped'})")
+            self.wda_ran = False
         if self.keep_ready and not self.webdriveragent().running and time.monotonic() >= self.ready_due:
             try:
                 await device.contained(self.wda.start(), 110)
+                self.notes.append("started WebDriverAgent")
+                self.wda_silent = 0
             except Exception as e:
                 self.ready_failures += 1
                 wait = min(READY_AFTER * 2 ** (self.ready_failures - 1), APP_CONTROL_AT_MOST)
                 self.ready_due = time.monotonic() + wait
                 why = explain(e).removeprefix("WebDriverAgent did not start: ")
+                self.notes.append(f"could not start WebDriverAgent: {why}. Next try in {wait // 60} min")
                 self.ready_problem = f"could not be started, so taps may not work: {why}. Next try in {wait // 60} min"
         if self.wda and self.wda.running:  # also when a tap has started it since
             self.ready_failures, self.ready_problem = 0, None
@@ -160,12 +171,26 @@ class Phone:
             self.problems["WebDriverAgent"] = self.ready_problem
         if time.monotonic() >= self.apps_due:
             await self._use_app_control(lockdown)
-        if self.wda and self.wda.running:  # it knows the app on screen at any time
+        self.wda_ran = bool(self.wda and self.wda.running)
+        if self.wda_ran:  # it knows the app on screen at any time
             try:
                 await device.contained(self._ask_webdriveragent(), 20)
+                self.wda_silent = 0
                 return  # and can stand in for app control, so a problem with that does not matter now
-            except Exception:
-                await self.wda.stop()  # it is gone or stuck
+            except touch.NotRunning as e:
+                self.wda_silent += 1
+                why = explain(e)
+            except RuntimeError:  # it answers, only not about this app, so it is fine
+                self.wda_silent, why = 0, None
+            except Exception as e:
+                self.wda_silent += 1
+                why = explain(e)
+            # Each start can make iOS ask for the passcode, with nobody there to type it. So one bad moment of the network
+            # or of an app is no reason to start it again.
+            if self.wda_silent >= SILENT_CHECKS:
+                await self.wda.stop()
+                self.wda_silent, self.wda_ran = 0, False
+                self.notes.append(f"stopped WebDriverAgent, which did not answer {SILENT_CHECKS} times in a row ({why})")
         if self.app_problem:
             self.problems["app on screen"] = self.app_problem
 
