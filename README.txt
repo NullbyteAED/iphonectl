@@ -102,6 +102,13 @@ While it runs, it listens on port 8100 of the phone, and only answers whoever
 has its key. The connection is not encrypted, so keep the phones on a network
 that you trust.
 
+Only taps, swipes and typing need it. Opening and closing apps, screenshots,
+battery and restarts do not, so leave it out if that is all you need: on a phone
+with a passcode, iOS asks for that passcode about once a day when WebDriverAgent
+starts, and somebody has to type it on the phone. To remove it again:
+  iphonectl remove-wda          from all phones (asks first)
+  iphonectl remove-wda phone1   from one phone
+
 WEBDRIVERAGENT, ONCE FOR ALL PHONES
 1. iphonectl udids
    Saves iphone-udids.txt. At https://developer.apple.com/account/resources

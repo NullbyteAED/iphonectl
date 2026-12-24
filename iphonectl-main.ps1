@@ -25,6 +25,7 @@ Run setup.cmd first: it installs everything this script needs.
   iphonectl udids [file.txt]         save the phones as a list that Apple's device registration accepts
   iphonectl signing [request|file]   set up signing for install-wda, one time (see README.txt)
   iphonectl install-wda <name>       iOS 15 and 16: install WebDriverAgent, which tap, swipe and type need
+  iphonectl remove-wda [name]        remove WebDriverAgent again, from one phone or from all (asks first)
   iphonectl mount <name>             remount the developer image (after a reboot)
   iphonectl restart <name>           restart a phone (asks you to type its name)
   iphonectl setip <name> <ip>        change a phone's saved IP
@@ -281,6 +282,10 @@ The phone is saved, but Developer Mode is off. On the phone:"
         Need ([bool]$Name)
         $p = Get-Phone $Name
         Invoke-Helper @('install', $p.Ip, $p.Udid, $p.Name) 'touch.py'
+    }
+    'remove-wda' {
+        $which = @(if ($Name) { (Get-Phone $Name).Name })
+        Invoke-Helper $which 'remove_wda.py'
     }
     'mount' {
         Need ([bool]$Name)

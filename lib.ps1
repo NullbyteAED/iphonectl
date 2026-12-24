@@ -3,7 +3,7 @@ $RepoUrl = if ($env:IPHONECTL_REPO) { $env:IPHONECTL_REPO } else { 'https://gith
 $RepoBranch = 'main'
 $RepoFileNames = '.gitignore', '.gitattributes', '.github'
 $OldScript = 'iphonectl.ps1'   # name used before; PowerShell would run it instead of iphonectl.cmd
-$ProgramFileNames = 'iphonectl-main.ps1', 'iphonectl.cmd', 'setup.ps1', 'setup.cmd', 'update.ps1', 'uninstall.ps1', 'uninstall.cmd', 'lib.ps1', 'appstate.py', 'pairing.py', 'device.py', 'phone.py', 'helper.py', 'remove.py', 'adding.py', 'network.py', 'touch.py', 'live.py', 'restart.py', 'images.py', 'signing.py', 'dashboard.py', 'dashboard.html', 'completion.ps1', 'requirements.txt', 'README.txt'
+$ProgramFileNames = 'iphonectl-main.ps1', 'iphonectl.cmd', 'setup.ps1', 'setup.cmd', 'update.ps1', 'uninstall.ps1', 'uninstall.cmd', 'lib.ps1', 'appstate.py', 'pairing.py', 'device.py', 'phone.py', 'helper.py', 'remove.py', 'adding.py', 'network.py', 'touch.py', 'live.py', 'restart.py', 'remove_wda.py', 'images.py', 'signing.py', 'dashboard.py', 'dashboard.html', 'completion.ps1', 'requirements.txt', 'README.txt'
 $SleepNote = 'sleep-before-setup.txt'
 $PolicyNote = 'script-policy-changed.txt'
 

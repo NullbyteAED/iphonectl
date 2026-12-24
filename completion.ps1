@@ -18,6 +18,7 @@ Register-ArgumentCompleter -Native -CommandName 'iphonectl', 'iphonectl.cmd' -Sc
         open    = 'Open an app'
         recent  = 'Show the open apps'
         remove  = 'Unpair and forget a phone (asks for its name)'
+        'remove-wda' = 'Remove WebDriverAgent from one phone, or from all'
         restart = 'Restart a phone (asks you to type its name)'
         setip   = 'Change the saved IP of a phone'
         shot    = 'Save a screenshot'
