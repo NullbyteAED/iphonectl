@@ -43,7 +43,7 @@ async def main():
     if not found:
         print("Nothing to remove.")
         return
-    if input(f"\nRemove WebDriverAgent from {len(found)} phone(s)? No other app is touched. Type yes: ").strip().lower() != "yes":
+    if input(f"\nRemove WebDriverAgent from {len(found)} phone(s)? No other app is touched. (y/n) ").strip().lower() not in ("y", "yes"):
         print("Nothing was removed.")
         return
     for row, bundle in found:
