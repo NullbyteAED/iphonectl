@@ -52,6 +52,7 @@ class Phone:
         self.needs_mount = False
         self.mount_due = 0.0  # when the dashboard may next try to mount the image by itself
         self.mount_failures = 0
+        self.mounting = None  # how far that is, while it happens
         self.apps_due = self.ready_due = 0.0
         self.app_problem = self.ready_problem = None
         self.failures = self.ready_failures = 0
@@ -310,7 +311,13 @@ class Phone:
     async def mount(self):
         await self.end_live()
         async with self.lock, self.connect() as lockdown:
-            await device.mount(lockdown)
+            try:
+                await device.mount(lockdown, self._mounting)
+            finally:
+                self.mounting = None
+
+    def _mounting(self, what, done, total):
+        self.mounting = f"{what}: {100 * done // total}%" if total else what
 
     def state(self):
         user = [b for b, i in self.info.items() if i.get("ApplicationType") == "User"]
@@ -324,7 +331,7 @@ class Phone:
             "front": None if self.front is None else [self.app(b) for b in self.front],
             "running": [self.app(b) for b in self.running],
             "installed": {"user": order(user), "system": order(system)},
-            "network": self.network, "needsMount": self.needs_mount, "problems": self.problems,
+            "network": self.network, "needsMount": self.needs_mount, "mounting": self.mounting, "problems": self.problems,
         }
 
 
@@ -425,7 +432,11 @@ class HelperPhone(Phone):
 
     async def mount(self):
         async with self.lock:
-            await self._ask("mount")
+            self.mounting = "Mounting the developer image"
+            try:
+                await self._ask("mount")
+            finally:
+                self.mounting = None
             self.stop()  # for the same reason as in _check
 
     def stop(self):

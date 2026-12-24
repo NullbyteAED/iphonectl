@@ -12,11 +12,11 @@ from contextlib import asynccontextmanager
 
 from PIL import Image
 
-from pymobiledevice3.exceptions import AlreadyMountedError, ConnectionTerminatedError, InvalidServiceError, StartServiceError
+from pymobiledevice3.exceptions import ConnectionTerminatedError, InvalidServiceError, StartServiceError
 from pymobiledevice3.lockdown import create_using_mobdev2
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
-from pymobiledevice3.services.mobile_image_mounter import DeveloperDiskImageMounter, auto_mount
+from pymobiledevice3.services.mobile_image_mounter import DeveloperDiskImageMounter
 from pymobiledevice3.services.screenshot import ScreenshotService
 
 FIRST_WITH_TUNNEL = 17
@@ -230,13 +230,19 @@ async def take_screenshot(services, dvt):
     return await asyncio.to_thread(as_png, bytes(data))
 
 
-async def mount(lockdown):
-    """Returns False if the developer image was already there."""
+async def mount(lockdown, report=None):
+    """Returns False if the developer image was already there. report(what, done, total) hears about the progress."""
+    import images  # imported here, because most commands do not need it
+
     async with developer(lockdown) as services:
-        # Apple never shipped a 12.5 image; 12.5.x uses the 12.4 one.
-        version = "12.4" if lockdown.product_version.startswith("12.5") else None
-        try:
-            await auto_mount(services, version=version)
-        except AlreadyMountedError:
-            return False
-    return True
+        return await images.mount(services, needs_tunnel(lockdown.product_version), report)
+
+
+async def mount_with_bar(lockdown):
+    import images
+
+    bar = images.Bar()
+    try:
+        return await mount(lockdown, bar)
+    finally:
+        bar.close()

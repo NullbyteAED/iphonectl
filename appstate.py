@@ -201,7 +201,7 @@ async def battery(words):
     return 0 if all(reached for reached, _ in results) else 1
 
 
-# From here to do_mount, and do_check: for iOS 17 and later. For older phones, iphonectl-main.ps1 runs pymobiledevice3.
+# do_open, do_close, do_shot and do_check are for iOS 17 and later. For older phones, iphonectl-main.ps1 runs pymobiledevice3.
 
 
 async def do_open(args, lockdown):
@@ -224,7 +224,7 @@ async def do_shot(args, lockdown):
 
 
 async def do_mount(args, lockdown):
-    print("developer image mounted" if await device.mount(lockdown) else "the developer image was already mounted")
+    print("developer image mounted" if await device.mount_with_bar(lockdown) else "the developer image was already mounted")
     return 0
 
 
